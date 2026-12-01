@@ -38,7 +38,7 @@ tauri-plugin-store = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-deep-link = "=2.6.3"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
-tauri-plugin-notification = "=2.8.0"
+tauri-plugin-notification = "=2.8.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.40"
@@ -58,7 +58,7 @@ minisign-verify = "0.3.0"
 plist = "1.10"
 async-trait = "0.1"
 quick-xml = { version = "0.42", features = ["serialize"] }
-affinidi-net-guard = "=0.1.1"
+affinidi-net-guard = "=0.1.2"
 http = "1"
 hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 serde_yaml = "0.9"
@@ -106,7 +106,7 @@ objc2-app-kit = "=0.3.2"
 objc2-web-kit = "=0.3.2"
 # 遍历 webview 子视图树所需（NSArray<NSView> 的正确编码，避免裸指针编码校验 panic）。
 objc2-foundation = "=0.3.2"
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 pbkdf2 = "0.13.0"
 aes = "0.9.3"
 cbc = { version = "0.2.1", features = ["alloc", "block-padding"] }
