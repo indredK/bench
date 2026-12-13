@@ -88,6 +88,8 @@ System Settings 是面向 macOS 14+ 的受控设置中心，不尝试复制整�
 - Windows 安装包未做 Authenticode 签名，系统可能显示 Unknown Publisher。
 - Release 应同时提供 `OS-SIGNING-NOTICE.txt` 和 `SHA256SUMS`；应用内 updater 仍独立使用 Tauri minisign 校验。
 
+应用内「检查更新」只读取 GitHub 正式发布版的更新清单 `latest.json`。代码合并到 `main` 后，仍需发布更高版本并上传签名后的更新产物，已安装的应用才会收到升级提示。
+
 不要把 updater 签名理解为操作系统代码签名。正式 Apple notarization 和 Windows Authenticode 会在取得开发者证书后启用。
 
 ## 本地开发 / Development
