@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { PageHeader } from "@/components/layout/PageHeader"
+import { PageHeader, PageShell } from "@/components/layout/PageHeader"
 import { FeatureLoadError } from "@/components/common/FeatureLoadError"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
@@ -101,6 +101,7 @@ function AccountManagerPage() {
   const { t, i18n } = useTranslation()
   const c = useAccountManagerController()
   const [detailSheetOpen, setDetailSheetOpen] = useState(false)
+  const [wide, setWide] = useState(() => window.matchMedia?.("(min-width: 1280px)").matches ?? true)
   const isAccountLogOpen = useAccountManagerStore((s) => s.isAccountLogOpen)
   const setAccountLogOpen = useAccountManagerStore((s) => s.setAccountLogOpen)
   const accountLogTarget = useAccountManagerStore((s) => s.accountLogTarget)
@@ -240,15 +241,17 @@ function AccountManagerPage() {
     const media = window.matchMedia?.("(min-width: 1280px)")
     if (!media) return
     const handleChange = () => {
+      setWide(media.matches)
       if (media.matches) setDetailSheetOpen(false)
     }
+    handleChange()
     media.addEventListener?.("change", handleChange)
     return () => media.removeEventListener?.("change", handleChange)
   }, [])
 
   const handleSelectAccount = (accountId: string) => {
     c.setSelectedAccountId(accountId)
-    if (window.matchMedia?.("(max-width: 1279px)").matches) {
+    if (!wide) {
       setDetailSheetOpen(true)
     }
   }
@@ -320,8 +323,19 @@ function AccountManagerPage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      <PageHeader title={t("sidebar.accountManager")} subtitle={t("accountManager.subtitle")} />
+    <PageShell className="min-w-0 overflow-hidden">
+      <PageHeader
+        title={t("sidebar.accountManager")}
+        subtitle={t("accountManager.subtitle")}
+        actions={
+          !wide &&
+          c.selectedStation && (
+            <Button size="sm" variant="outline" onClick={() => setDetailSheetOpen(true)}>
+              {t("accountManager.detailTitle")}
+            </Button>
+          )
+        }
+      />
       {c.credentialsLocked ? (
         <div className="border-border flex items-center gap-3 rounded-md border p-3">
           <div className="min-w-0 flex-1">
@@ -411,11 +425,25 @@ function AccountManagerPage() {
           onDismissError={() => c.dismissRegionError("account")}
         />
 
-        {renderDetailColumn()}
+        {wide && renderDetailColumn()}
       </div>
 
-      <Sheet open={detailSheetOpen && Boolean(c.selectedAccount)} onOpenChange={setDetailSheetOpen}>
-        <SheetContent className="p-0 xl:hidden">
+      <Sheet
+        open={!wide && detailSheetOpen && Boolean(c.selectedStation)}
+        onOpenChange={setDetailSheetOpen}
+      >
+        <SheetContent
+          className="p-0 xl:hidden"
+          onOpenAutoFocus={(event) => {
+            const selected = (event.target as HTMLElement | null)?.querySelector<HTMLElement>(
+              '[role="tab"][aria-selected="true"]',
+            )
+            if (selected) {
+              event.preventDefault()
+              selected.focus()
+            }
+          }}
+        >
           <SheetTitle className="sr-only">{t("accountManager.detailTitle")}</SheetTitle>
           <SheetDescription className="sr-only">
             {t("accountManager.detailSheetDescription")}
@@ -610,7 +638,7 @@ function AccountManagerPage() {
         onCopy={() => void accountExport.copyToClipboard()}
         onSave={() => void accountExport.saveAsJson()}
       />
-    </div>
+    </PageShell>
   )
 }
 

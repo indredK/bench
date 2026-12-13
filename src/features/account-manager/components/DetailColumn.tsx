@@ -18,7 +18,7 @@ import {
   Settings,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { ScrollableArea } from "@/components/common/ScrollableArea"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Switch } from "@/components/ui/switch"
 import {
   Select,
@@ -37,12 +37,7 @@ import type {
   StationAccount,
 } from "@/lib/tauri/types/account-manager"
 import type { DetailRow } from "@/features/account-manager/model/types"
-import {
-  ColumnHeader,
-  EmptyHint,
-  IconButton,
-  SectionLabel,
-} from "@/features/account-manager/components/shared"
+import { ColumnHeader, EmptyHint, IconButton } from "@/features/account-manager/components/shared"
 import { InlineErrorBar } from "@/features/account-manager/components/InlineErrorBar"
 import { RefreshScheduleControl } from "@/features/account-manager/components/refresh-schedule-control"
 
@@ -65,35 +60,7 @@ function computeSessionExpiry(
   return { label, nearExpiry: msToExpiry < 24 * 3600_000 }
 }
 
-export function DetailColumn({
-  station,
-  account,
-  onOpenWebsite,
-  onOpenLoginRules,
-  onRedetectProfile,
-  onToggleProxy,
-  onManageExternalApps,
-  onOpenBrowserInterop,
-  browserInteropDisabledReason,
-  onRevealPassword,
-  onCopyPassword,
-  onProbeStrategyChange,
-  onRefreshAccount,
-  onScheduleChange,
-  onOpenAccountLogs,
-  onCaptureFingerprint,
-  revealingPassword,
-  settingProbeStrategy,
-  redetectingProfile,
-  togglingProxy,
-  refreshingAccount,
-  savingSchedule,
-  capturingFingerprint,
-  error,
-  onRetryError,
-  onDismissError,
-  className,
-}: {
+type DetailColumnProps = {
   station: RelayStation | null
   account: StationAccount | null
   onOpenWebsite: () => void
@@ -125,78 +92,95 @@ export function DetailColumn({
   onRetryError?: () => void
   onDismissError?: () => void
   className?: string
-}) {
+}
+
+// Reset the tab, scroll position and any transient secret before painting a different selection.
+export function DetailColumn(props: DetailColumnProps) {
+  return (
+    <SelectionDetails key={JSON.stringify([props.station?.id, props.account?.id])} {...props} />
+  )
+}
+
+function SelectionDetails({
+  station,
+  account,
+  onOpenWebsite,
+  onOpenLoginRules,
+  onRedetectProfile,
+  onToggleProxy,
+  onManageExternalApps,
+  onOpenBrowserInterop,
+  browserInteropDisabledReason,
+  onRevealPassword,
+  onCopyPassword,
+  onProbeStrategyChange,
+  onRefreshAccount,
+  onScheduleChange,
+  onOpenAccountLogs,
+  onCaptureFingerprint,
+  revealingPassword,
+  settingProbeStrategy,
+  redetectingProfile,
+  togglingProxy,
+  refreshingAccount,
+  savingSchedule,
+  capturingFingerprint,
+  error,
+  onRetryError,
+  onDismissError,
+  className,
+}: DetailColumnProps) {
   const { t } = useTranslation()
-  const [passwordHidden, setPasswordHidden] = useState(true)
   const [revealedPassword, setRevealedPassword] = useState<string | null>(null)
   const [revealing, setRevealing] = useState(false)
   const revealTimerRef = useRef<number | null>(null)
 
+  const revealGeneration = useRef(0)
   const clearRevealedPassword = useCallback(() => {
+    revealGeneration.current += 1
+    setRevealing(false)
     if (revealTimerRef.current !== null) {
       window.clearTimeout(revealTimerRef.current)
       revealTimerRef.current = null
     }
-    setPasswordHidden(true)
     setRevealedPassword(null)
   }, [])
 
-  const activeAccountIdRef = useRef(account?.id)
   useEffect(() => {
-    activeAccountIdRef.current = account?.id
-  }, [account?.id])
-
-  useEffect(() => {
-    clearRevealedPassword()
-    return clearRevealedPassword
-  }, [account?.id, clearRevealedPassword])
+    return () => {
+      revealGeneration.current += 1
+      if (revealTimerRef.current !== null) window.clearTimeout(revealTimerRef.current)
+    }
+  }, [])
 
   const handleTogglePassword = async () => {
-    if (!account) return
-    if (!passwordHidden) {
+    if (!account?.hasPassword || revealing) return
+    if (revealedPassword !== null) {
       clearRevealedPassword()
       return
     }
-    if (!account.hasPassword) {
-      setPasswordHidden(false)
-      return
-    }
-    if (revealedPassword !== null) {
-      setPasswordHidden(false)
-      return
-    }
     setRevealing(true)
-    const requestId = account.id
+    const generation = ++revealGeneration.current
     try {
       const pw = await onRevealPassword(account.id)
-      // IPC 在途时用户可能已切到别的账号：把上一个账号的明文密码写到新账号那一行
-      // 既是错误信息也是泄露。切换时的清理 effect 只在切换那一刻生效，救不了已到店的响应。
-      if (activeAccountIdRef.current !== requestId) return
+      if (generation !== revealGeneration.current) return
       setRevealedPassword(pw)
-      setPasswordHidden(false)
       revealTimerRef.current = window.setTimeout(clearRevealedPassword, REVEALED_PASSWORD_TTL_MS)
     } catch {
-      toast.error(t("accountManager.toasts.revealPasswordFailed"))
+      if (generation === revealGeneration.current)
+        toast.error(t("accountManager.toasts.revealPasswordFailed"))
     } finally {
-      setRevealing(false)
+      if (generation === revealGeneration.current) setRevealing(false)
     }
   }
 
-  const handleCopyPassword = async () => {
-    if (!account || !account.hasPassword) return
-    try {
-      await onCopyPassword(account.id)
-    } catch {
-      toast.error(t("accountManager.toasts.copyPasswordFailed"))
-    }
-  }
-
+  const expiry = computeSessionExpiry(account?.lastLoginAt ?? null, station?.sessionTtlHours)
   const passwordValue = account?.hasPassword ? (revealedPassword ?? "••••••••") : ""
 
   return (
     <aside
       className={cn(
-        "bg-card w-[340px] shrink-0 flex-col rounded-lg border",
+        "bg-card min-h-0 w-[340px] shrink-0 flex-col overflow-hidden rounded-lg border",
         className ?? "hidden xl:flex",
       )}
       aria-labelledby="am-detail-title"
@@ -206,7 +190,7 @@ export function DetailColumn({
         title={t("accountManager.detailTitle")}
         action={
           station ? (
-            <div className="flex items-center gap-1.5">
+            <div className="mr-8 flex items-center gap-1.5 xl:mr-0">
               {onOpenLoginRules && (
                 <TooltipProvider>
                   <Tooltip>
@@ -241,11 +225,97 @@ export function DetailColumn({
           </div>
         )}
         {station ? (
-          <>
-            {/* 上方：站点信息 - 灵活高度，内容多时滚动 */}
-            <ScrollableArea className="min-h-0 flex-1" wrapperClassName="flex min-h-0 flex-1">
+          <Tabs
+            className="min-h-0 flex-1 gap-0"
+            defaultValue={account ? "account" : "station"}
+            onValueChange={clearRevealedPassword}
+          >
+            <TabsList
+              className="mx-3 mt-3 w-auto shrink-0"
+              aria-label={t("accountManager.detailTitle")}
+            >
+              <TabsTrigger className="text-xs" value="account" disabled={!account}>
+                {t("accountManager.detail.accountSection")}
+              </TabsTrigger>
+              <TabsTrigger className="text-xs" value="station">
+                {t("accountManager.detail.stationSection")}
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="account" className="min-h-0 overflow-y-auto">
+              {/* Account 详情 */}
+              {account && (
+                <DetailSection
+                  rows={[
+                    {
+                      label: t("accountManager.detail.username"),
+                      value: account.username,
+                      copy: true,
+                      truncate: true,
+                    },
+                    {
+                      label: t("accountManager.detail.password"),
+                      value: passwordValue,
+                      truncate: true,
+                      reveal: account.hasPassword
+                        ? {
+                            hidden: revealedPassword === null,
+                            onToggle: handleTogglePassword,
+                            loading: revealing || revealingPassword,
+                          }
+                        : undefined,
+                      copy: account.hasPassword,
+                      onCopy: () => onCopyPassword(account.id),
+                    },
+                    {
+                      label: t("accountManager.detail.notes"),
+                      value: account.notes || "—",
+                      truncate: true,
+                    },
+                    {
+                      label: t("accountManager.detail.lastRefreshedAt"),
+                      value: account.lastRefreshedAt || t("accountManager.card.neverRefreshed"),
+                    },
+                    {
+                      label: t("accountManager.detail.lastLogin"),
+                      value: account.lastLoginAt || "—",
+                    },
+                    ...(account.firstLoginAt
+                      ? [
+                          {
+                            label: t("accountManager.detail.firstLogin"),
+                            value: account.firstLoginAt,
+                          },
+                        ]
+                      : []),
+                    ...(expiry
+                      ? [
+                          {
+                            label: t("accountManager.detail.sessionExpiry"),
+                            value: expiry.label,
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+              )}
+              {/* 会话保活(Session Keeper)— 仅 persistent 账号 */}
+              {account &&
+                account.accountType !== "ephemeral" &&
+                onScheduleChange &&
+                onOpenAccountLogs && (
+                  <div className="border-t px-5">
+                    <RefreshScheduleControl
+                      schedule={account.refreshSchedule ?? null}
+                      nextRefreshAtTs={account.nextRefreshAtTs ?? null}
+                      saving={savingSchedule ?? false}
+                      onScheduleChange={(next) => onScheduleChange(account.id, next)}
+                      onViewLogs={() => onOpenAccountLogs(account)}
+                    />
+                  </div>
+                )}
+            </TabsContent>
+            <TabsContent value="station" className="min-h-0 overflow-y-auto">
               <DetailSection
-                bordered={false}
                 rows={[
                   {
                     label: t("accountManager.detail.website"),
@@ -305,10 +375,6 @@ export function DetailColumn({
                   )
                 }
               />
-            </ScrollableArea>
-
-            {/* 下方：账号信息 - 按内容撑开，不滚动 */}
-            <div className="shrink-0 border-t">
               {/* 登录指纹状态标注（F2）：站点已采样指纹时提示判定语义。 */}
               {station.loginFingerprint && (
                 <div className="border-b px-5 py-2">
@@ -324,81 +390,8 @@ export function DetailColumn({
                   </p>
                 </div>
               )}
-              {/* Account 详情 */}
-              {account && (
-                <DetailSection
-                  bordered={false}
-                  rows={[
-                    {
-                      label: t("accountManager.detail.username"),
-                      value: account.username,
-                      copy: true,
-                      truncate: true,
-                    },
-                    {
-                      label: t("accountManager.detail.password"),
-                      value: passwordValue,
-                      truncate: true,
-                      reveal: {
-                        hidden: passwordHidden,
-                        onToggle: handleTogglePassword,
-                        loading: revealing || revealingPassword,
-                      },
-                      copy: account.hasPassword,
-                      onCopy: handleCopyPassword,
-                    },
-                    {
-                      label: t("accountManager.detail.notes"),
-                      value: account.notes || "—",
-                      truncate: true,
-                    },
-                    {
-                      label: t("accountManager.detail.lastRefreshedAt"),
-                      value: account.lastRefreshedAt || t("accountManager.card.neverRefreshed"),
-                    },
-                    {
-                      label: t("accountManager.detail.lastLogin"),
-                      value: account.lastLoginAt || "—",
-                    },
-                    ...(account.firstLoginAt
-                      ? [
-                          {
-                            label: t("accountManager.detail.firstLogin"),
-                            value: account.firstLoginAt,
-                          },
-                        ]
-                      : []),
-                    ...(computeSessionExpiry(account.lastLoginAt, station?.sessionTtlHours)
-                      ? [
-                          {
-                            label: t("accountManager.detail.sessionExpiry"),
-                            value: computeSessionExpiry(
-                              account.lastLoginAt,
-                              station?.sessionTtlHours,
-                            )!.label,
-                          },
-                        ]
-                      : []),
-                  ]}
-                />
-              )}
-              {/* 会话保活(Session Keeper)— 仅 persistent 账号 */}
-              {account &&
-                account.accountType !== "ephemeral" &&
-                onScheduleChange &&
-                onOpenAccountLogs && (
-                  <div className="border-t px-5">
-                    <RefreshScheduleControl
-                      schedule={account.refreshSchedule ?? null}
-                      nextRefreshAtTs={account.nextRefreshAtTs ?? null}
-                      saving={savingSchedule ?? false}
-                      onScheduleChange={(next) => onScheduleChange(account.id, next)}
-                      onViewLogs={() => onOpenAccountLogs(account)}
-                    />
-                  </div>
-                )}
-            </div>
-          </>
+            </TabsContent>
+          </Tabs>
         ) : (
           <div className="px-5 py-6">
             <EmptyHint
@@ -410,10 +403,11 @@ export function DetailColumn({
       </div>
 
       {/* 底部操作行 - 与其他两列对称 */}
-      <div className="flex items-center justify-between border-t px-3 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t px-3 py-3">
         {account && onToggleProxy && (
           <div className="flex items-center gap-1.5">
             <Switch
+              aria-label={t("accountManager.detail.proxyEnabled")}
               checked={!!account.proxyEnabled}
               onCheckedChange={(enabled) => onToggleProxy(account.id, enabled)}
               disabled={togglingProxy}
@@ -510,117 +504,81 @@ export function DetailColumn({
   )
 }
 
-function DetailSection({
-  title,
-  heading,
-  action,
-  rows,
-  extras,
-  footer,
-  note,
-  bordered = true,
-}: {
-  title?: string
-  heading?: ReactNode
-  action?: ReactNode
-  rows: DetailRow[]
-  extras?: ReactNode
-  footer?: ReactNode
-  note?: ReactNode
-  bordered?: boolean
-}) {
+function DetailSection({ rows, extras }: { rows: DetailRow[]; extras?: ReactNode }) {
   const { t } = useTranslation()
   return (
     <div className="space-y-3 px-5 py-4">
-      {title && (
-        <div className="flex items-center justify-between gap-2">
-          <SectionLabel>{title}</SectionLabel>
-          {action}
-        </div>
-      )}
-      {heading}
-      {rows.length > 0 && (
-        <div
-          className={cn(bordered && "bg-muted/20 rounded-lg border p-3", !bordered && "space-y-2")}
-        >
-          <div className={cn(!bordered && "space-y-2", bordered && "space-y-2")}>
-            {rows.map(({ label, value, truncate, copy, onCopy, reveal }) => {
-              const hasValue = value.length > 0
-              const display = reveal?.hidden
-                ? hasValue
-                  ? "•".repeat(Math.min(value.length, 12))
-                  : "—"
-                : hasValue
-                  ? value
-                  : "—"
-              const handleCopy = async () => {
-                if (!copy && !hasValue) return
-                try {
-                  if (onCopy) {
-                    await onCopy()
-                  } else {
-                    await navigator.clipboard.writeText(value)
-                  }
-                  toast.success(t("accountManager.toasts.copySuccess"))
-                } catch {
-                  toast.error(t("accountManager.toasts.copyFailed"))
-                }
-              }
-              const valueEl = (
-                <span
-                  className={cn(
-                    "min-w-0 text-right font-medium",
-                    truncate ? "truncate" : "break-all",
-                    copy && hasValue && "cursor-pointer hover:underline",
-                  )}
-                  onClick={copy && hasValue ? handleCopy : undefined}
-                >
-                  {display}
-                </span>
+      <div className="space-y-2">
+        {rows.map(({ label, value, truncate, copy, onCopy, reveal }) => {
+          const hasValue = value.length > 0
+          const handleCopy = async () => {
+            try {
+              if (onCopy) await onCopy()
+              else await navigator.clipboard.writeText(value)
+              toast.success(t("accountManager.toasts.copySuccess"))
+            } catch {
+              toast.error(
+                reveal
+                  ? t("accountManager.toasts.copyPasswordFailed")
+                  : t("accountManager.toasts.copyFailed"),
               )
-              return (
-                <div key={label} className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-muted-foreground shrink-0">{label}</span>
-                  <div className="flex max-w-[68%] min-w-0 items-center justify-end gap-1">
-                    {truncate && hasValue ? (
-                      <TooltipProvider>
-                        <Tooltip>
-                          <TooltipTrigger asChild>{valueEl}</TooltipTrigger>
-                          <TooltipContent side="top" className="max-w-xs break-all">
-                            {display}
-                          </TooltipContent>
-                        </Tooltip>
-                      </TooltipProvider>
-                    ) : (
-                      valueEl
-                    )}
-                    {reveal && (
-                      <IconButton
-                        onClick={reveal.onToggle}
-                        icon={reveal.hidden ? <Eye size={14} /> : <EyeOff size={14} />}
-                        label={
-                          reveal.hidden
-                            ? t("accountManager.detail.revealPassword")
-                            : t("accountManager.detail.hidePassword")
-                        }
-                        disabled={reveal.loading}
-                      />
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          {extras && <div className="mt-3 border-t pt-3">{extras}</div>}
-        </div>
-      )}
-      {rows.length === 0 && extras}
-      {footer}
-      {note && (
-        <div className="text-muted-foreground rounded-lg border border-dashed px-3 py-2 text-xs">
-          {note}
-        </div>
-      )}
+            }
+          }
+          const valueClass = cn(
+            "min-w-0 text-right font-medium",
+            truncate ? "truncate" : "break-all",
+          )
+          const display = hasValue ? value : "—"
+          const valueEl =
+            copy && hasValue ? (
+              <button
+                type="button"
+                className={cn(
+                  valueClass,
+                  "focus-visible:ring-ring cursor-pointer rounded-sm hover:underline focus-visible:ring-2",
+                )}
+                aria-label={t("accountManager.detail.copyField", { field: label })}
+                onClick={handleCopy}
+              >
+                {display}
+              </button>
+            ) : (
+              <span className={valueClass}>{display}</span>
+            )
+          return (
+            <div key={label} className="flex items-center justify-between gap-3 text-sm">
+              <span className="text-muted-foreground shrink-0">{label}</span>
+              <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+                {truncate && hasValue ? (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger asChild>{valueEl}</TooltipTrigger>
+                      <TooltipContent side="top" className="max-w-xs break-all">
+                        {display}
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                ) : (
+                  valueEl
+                )}
+                {reveal && (
+                  <IconButton
+                    onClick={reveal.onToggle}
+                    icon={reveal.hidden ? <Eye size={14} /> : <EyeOff size={14} />}
+                    label={
+                      reveal.hidden
+                        ? t("accountManager.detail.revealPassword")
+                        : t("accountManager.detail.hidePassword")
+                    }
+                    disabled={reveal.loading}
+                  />
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {extras && <div className="border-t pt-3">{extras}</div>}
     </div>
   )
 }

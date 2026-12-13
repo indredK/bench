@@ -12,12 +12,7 @@ yanked = "deny"
 # Transitive unmaintained GTK3 / unic-* crates are informational only in CI.
 unmaintained = "none"
 unsound = "workspace"
-ignore = [
-  # quick-xml 0.39.4 in wayland-scanner (build-time proc-macro, no runtime risk).
-  # cargo-audit mirrors these in .cargo/audit.toml (it does not read deny.toml):
-  "RUSTSEC-2026-0194",
-  "RUSTSEC-2026-0195",
-]
+ignore = []
 
 [licenses]
 allow = [
@@ -45,4 +40,4 @@ wildcards = "deny"
 unknown-registry = "warn"
 unknown-git = "warn"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/tauri-apps/plugins-workspace"]
+allow-git = []

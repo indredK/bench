@@ -275,7 +275,7 @@ pub async fn detect_station_auth_profile<R: Runtime>(
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             builder =
-                builder.data_store_identifier(webview::account_data_store_identifier(&account.id));
+                builder.profile_identifier(webview::account_data_store_identifier(&account.id));
         }
 
         let window = builder

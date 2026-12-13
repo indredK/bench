@@ -11,12 +11,15 @@
 
 ## 延期验证（真机）
 
+- [ ] 在一份带双语说明的签名更新上验证语言切换、后台继续、取消后从头下载和重启。
 - [ ] 从 1.23.0 真机验证安装、应用内更新、取消、重启、卸载和回滚。
 - [ ] 取得证书后切换 `BENCH_OS_SIGNING_MODE=signed`，验证 Apple notarization/staple 与 Windows Authenticode；不与 updater minisign 混为一项。
 
 ## 变更记录
 
 > 每轮功能改动先在此追加一行，再在实施后同步进产品说明。
+
+- 2026-12-13｜为双语发布说明增加语言选择、缺失回退和旧格式兼容，评估当前下载器的断点续传边界。
 
 - 2026-09-03：生成产品说明与规划功能文档（依据 `src/features/updater/`、`src/components/common/UpdateDialog.tsx`、`src-tauri/src/app_updater/`、`docs/modules/updater/` 与 ROADMAP R05）。
 - 2026-10-25：Updater 明确拒绝降级；移除未使用的前端 updater 包和 WebView 权限，更新仍由 Rust `UpdaterExt` 执行。

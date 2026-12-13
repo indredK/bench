@@ -8,19 +8,19 @@
 - **非独立页面**：无路由；UI 是全局组件 `src/components/common/UpdateDialog.tsx`，逻辑在 `src/features/updater/`（store + controller + services），由应用外壳挂载。
 - 桌面能力门控：`canUseDesktopFeatures()` 为假（Web）时，手动检查弹出 `desktopOnly` 错误，自动检查静默跳过。
 - 用途：检查并安装 Bench 应用自身的更新（基于 Tauri updater / GitHub Releases 的 `latest.json` manifest），支持自动检查、下载、取消、重启安装。
-- 核心保证：状态机清晰、错误分类可重试、取消/失败保留已下载产物、凭据/URL 不外泄。
+- 核心保证：状态机清晰、错误分类可重试、取消或失败后可用缓存的更新元数据重新下载、凭据/URL 不外泄。
 
 ## 2. 状态机
 
 ```
 idle ──检查──▶ checking ──▶ available（有更新） / upToDate（最新）
 available ──下载安装──▶ downloading ──▶ cancelling（取消中） ──▶ installing ──▶ readyToRestart
-available ──▶ downloading ──▶ installFailed（下载完成但安装失败，保留进度可重试）
+available ──▶ downloading ──▶ installFailed（下载或安装未完成，可重试）
 任一步 ──▶ error（检查/下载/安装/重启失败，分类后可重试）
 ```
 
-- 下载中/取消中/安装中禁止关闭对话框（关闭被守卫）。
-- `installFailed`：下载已完成但安装失败，保留已下载产物状态，允许直接重试安装（A3-3）。
+- 下载、取消和安装时可收起对话框，右下角提示条跟踪进度。
+- `installFailed`：下载或安装失败。进度仅反映上一次尝试，重试下载时归零。
 
 ## 3. 功能清单
 
@@ -43,14 +43,14 @@ available ──▶ downloading ──▶ installFailed（下载完成但安装�
 - `downloadAndInstall()` → `downloadAndInstallAppUpdate`：优先复用已缓存 update，否则先检查；下载进度经事件 `app-updater-download` 实时回推。
 - 下载事件（`AppUpdateDownloadEvent`）：started（contentLength）→ progress（chunkLength/downloadedBytes/contentLength）→ finished；或 cancelled / failed。
 - **取消**：下载中「取消下载」→ `cancelDownload()`（置 `cancelling`）→ `cancelAppUpdateDownload` 后端发取消信号；取消成功回到 `available`（保留更新可重试）；后端取消时保留缓存 update。
-- **重启**：下载安装完成后 `readyToRestart`，提供「立即重启」(`restartNow` → `restartAfterUpdate` → `app.request_restart()`) 与「稍后」；重启失败进入 `error`（kind=restartFailed，retryAction=restart，保留已下载产物状态）。
+- **重启**：下载安装完成后 `readyToRestart`，提供「立即重启」(`restartNow` → `restartAfterUpdate` → `app.request_restart()`) 与「稍后」；重启失败进入 `error`（kind=restartFailed，retryAction=restart，保留安装成功状态）。
 
 ### 更新对话框（UpdateDialog）
 
 - 状态 alert（icon + 标题 + 描述）：checking / upToDate / available（含版本）/ downloading / cancelling / installing / readyToRestart / installFailed（destructive）/ error（destructive，文案按错误分类）。
 - 版本信息网格：当前版本、最新版本（有则显示）、发布时间、上次检查时间、已下载大小。
 - 进度条：有总量 → determinate（百分比）；无总量 → indeterminate 脉冲；`role="progressbar"`。
-- **发布说明**：markdown 简化渲染（标题/无序列表/段落 + `[text](https://…)` 链接），正文截断 20 000 字符；无说明则不显示该区块。
+- **发布说明**按 [发布流程](../../how-to/release-workflow.md) 选取界面语言，保留共享前言和公共段落。所选语言为空时回退另一语言并显示提示。旧版单语正文保留，常用发布分类标题和日期按界面语言显示。解析上限 60 000 个字符，显示上限 20 000 个字符，超限提供完整发布说明入口。
 - **错误详情**：error 状态显示可折叠「技术细节」（原始错误文本，collapsible）。
 - 操作按钮（按状态）：检查更新（idle/upToDate）、立即安装（available）、取消下载（downloading）、稍后/关闭、立即重启（readyToRestart）、重试（error/installFailed 按 `retryAction` 决定 检查/安装/重启）、打开 Releases 页（releaseInfoUnavailable 时，`https://github.com/indredK/bench/releases`）。
 - 描述（sr-only）拼接：当前版本 + 最新版本 + 发布时间 + 上次检查时间。
@@ -61,7 +61,7 @@ available ──▶ downloading ──▶ installFailed（下载完成但安装�
   - 发布说明：markdown 简化渲染（标题/无序列表/段落 + `[text](https://…)` 链接），正文截断 20 000 字符；无说明则不显示该区块。
   - error 状态显示可折叠「技术细节」（原始错误文本，collapsible，状态切换时自动收起）。
   - 操作按钮按状态：检查更新（idle/upToDate，checking 时禁用）、立即安装（available）、取消下载（downloading）、稍后/关闭、立即重启（readyToRestart）、重试（error/installFailed 按 `retryAction` 决定 检查/安装/重启）、打开 Releases 页（releaseInfoUnavailable 时）。
-  - 下载中「取消下载」→ 进入 cancelling（按钮禁用转圈）→ 回到 available；`downloading/cancelling/installing` 时「稍后/关闭」禁用，`Esc`/关闭被守卫（对话框不可关闭）。
+  - 下载中「取消下载」→ 进入 cancelling（按钮禁用转圈）→ 回到 available；任务进行中可选「后台继续」，关闭对话框不会取消下载。
 
 ### 错误分类（error-classifier）
 
@@ -83,13 +83,13 @@ available ──▶ downloading ──▶ installFailed（下载完成但安装�
 | `UPDATER_DISK_FULL` / `UPDATER_PERMISSION_DENIED`                                      | installBlocked                                         | 磁盘满 / 权限不足                                                | 安装                |
 | `UPDATER_CANCELLED`                                                                    | （非错误）                                             | 回到 `available`，保留已缓存 update                              | 可再次下载          |
 | 文本模式 proxy/407/tunnel                                                              | proxyUnavailable                                       | 显式区分于通用网络错误（先于 NETWORK_PATTERNS 判定）             | 检查 / 安装         |
-| 重启失败                                                                               | restartFailed                                          | 保留已下载产物状态                                               | 重启                |
+| 重启失败                                                                               | restartFailed                                          | 保留安装成功状态                                                 | 重启                |
 | 其他                                                                                   | unknownCheckFailure / unknownInstallFailure            | 分类尽力而为，原始错误进「技术细节」                             | 检查 / 安装         |
 
 - **自动检查失败静默**：不弹错误、不打断用户；失败计数上限 16，按 `15min × 2^(min(10, failureCount-1))` 指数退避（上限 24h），成功后清零。
 - **离线/弱网**：自动检查延后（不丢计划），监听 `online` 事件重新调度；手动检查失败给出网络错误分类。
 - **并发/幂等**：后端 `UpdaterCache` single-flight（leader-follower 共享结果或错误），结果缓存供下载阶段复用；下载/取消/安装/重启均有状态守卫防重入。
-- **取消/失败保留产物**：取消与失败均保留缓存 update；`installFailed` 保留已下载进度供直接重试安装；重启失败保留已下载产物。
+- **下载恢复边界**。宿主在 `src-tauri/src/app_updater/commands.rs` 调用 `tauri-plugin-updater 2.14.1` 的 `Update::download_and_install`。插件在内存中收集完整字节并验签，取消或失败时宿主只缓存 Update 对象。当前没有部分文件或 Range 续传。若另行实现，必须把缓存绑定到版本、下载地址和签名，处理远端内容变更，并在安装前验证完整包。
 - **安全脱敏与版本单调性**：后端错误映射输出脱敏 public message，不暴露原始 URL/query（可能含 token），有测试保证；progress 载荷做 `isFinite` 守卫避免 NaN 渲染；Tauri updater 与 Windows 安装包均明确拒绝低于当前版本的更新。
 
 ## 5. 技术实现要点
@@ -116,14 +116,14 @@ available ──▶ downloading ──▶ installFailed（下载完成但安装�
 
 - **桌面专用**：Web 端 `canUseDesktopFeatures` 为假，手动检查显示 `desktopOnly` 错误，自动检查不执行。
 - **离线/弱网**：自动检查延后（不丢计划，恢复在线后重排）；手动检查失败给出网络错误分类。
-- **取消/失败语义**：`UPDATER_CANCELLED` 保留可重试；`installFailed` 保留已下载进度；重启失败保留已下载产物。
+- **取消/失败语义**：`UPDATER_CANCELLED` 保留可重试；`installFailed` 重试重新下载，重启失败仅重试重启。
 - **供应链**：发布阻断要求真实 Tauri updater 私钥生成 macOS arm64/x64 + Windows x64 的 bundle/.sig/latest.json 并验证；当前 OS 签名模式为 `BENCH_OS_SIGNING_MODE=unsigned`（macOS ad-hoc / Windows unsigned，附明确提示），Apple notarization/staple 与 Windows Authenticode 待取得证书后验证（见规划文档）。
-- **防重入**：检查/下载/取消/安装/重启均有状态守卫；下载中/取消中/安装中对话框不可关闭。
+- **防重入**：检查/下载/取消/安装/重启均有状态守卫；后台继续时不重置任务状态。
 - **错误分类尽力而为**：基于错误码 + 文本模式（中英文），无法穷举时落入 unknown* 但保留原始错误供「技术细节」查看。
 
 ## 8. 快捷键
 
-- 对话框本身未注册全局快捷键；`Esc` 走 Dialog 默认行为，但 downloading/cancelling/installing 时 `closeDialog` 被守卫，无法关闭。
+- 对话框本身未注册全局快捷键；`Esc` 走 Dialog 默认行为，`closeDialog` 只收起对话框。
 
 ## 9. 交互 / 状态 / 键盘 / 并发补充（第二轮）
 
@@ -143,7 +143,7 @@ available ──▶ downloading ──▶ installFailed（下载完成但安装�
 - `downloadAndInstall` 守卫 downloading/cancelling/installing/readyToRestart，但**允许从 available/installFailed/error 进入**（重试安装路径）。
 - `loadCurrentVersion`（版本号引导）失败静默忽略，不打断首屏。
 - 进度事件 payload 经 `isFinite` 守卫（NaN→0/null），`formatBytes` 对 NaN/负值返回 "—"（现有 §4 已提 isFinite，此处补充渲染侧 formatBytes 兜底）。
-- busy（downloading/cancelling/installing）时「稍后/关闭」禁用 + Esc/关闭守卫（现有 §8 已提，此处确认外点同样被守卫）。
+- busy（downloading/cancelling/installing）时 `dismissDialog` 不允许重置状态，外点或 Esc 走 `closeDialog`。
 
 ### 错误场景补充（未覆盖行）
 

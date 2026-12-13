@@ -34,6 +34,10 @@ pub struct NativeAppMarketItem {
     pub supported: bool,
     pub installed: bool,
     pub conflict: bool,
+    pub installed_version: Option<String>,
+    pub available_version: Option<String>,
+    // None means unchecked or incomparable, including a missing marketing version.
+    pub update_available: Option<bool>,
 }
 
 #[cfg(target_os = "macos")]
@@ -109,6 +113,9 @@ fn market_item(spec: &NativeAppSpec) -> NativeAppMarketItem {
         supported: std::env::consts::ARCH == "aarch64",
         installed: false,
         conflict: false,
+        installed_version: None,
+        available_version: None,
+        update_available: None,
     };
     if !item.supported {
         return item;
@@ -133,7 +140,10 @@ fn market_item(spec: &NativeAppSpec) -> NativeAppMarketItem {
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
             match read_bundle_identifier(&target) {
-                Some(bundle_id) if bundle_id == spec.bundle_id => item.installed = true,
+                Some(bundle_id) if bundle_id == spec.bundle_id => {
+                    item.installed = true;
+                    item.installed_version = bundle_version(&target);
+                }
                 _ => item.conflict = true,
             }
         }
@@ -151,6 +161,9 @@ fn market_item(spec: &NativeAppSpec) -> NativeAppMarketItem {
         supported: false,
         installed: false,
         conflict: false,
+        installed_version: None,
+        available_version: None,
+        update_available: None,
     }
 }
 
@@ -174,6 +187,40 @@ fn managed_bundle_path(spec: &NativeAppSpec) -> Result<PathBuf, String> {
         return Err("Bench 原生应用目录不是安全的普通目录。".into());
     }
     Ok(managed_dir.join(spec.bundle_name))
+}
+
+#[cfg(target_os = "macos")]
+fn parse_app_version(raw: &str) -> Option<semver::Version> {
+    let value = raw.trim();
+    if value.is_empty() || value.len() > 80 {
+        return None;
+    }
+    // Older bundles may use a one- or two-component marketing version.
+    if value.bytes().all(|ch| ch.is_ascii_digit() || ch == b'.') {
+        match value.matches('.').count() {
+            0 => return semver::Version::parse(&format!("{value}.0.0")).ok(),
+            1 => return semver::Version::parse(&format!("{value}.0")).ok(),
+            _ => {}
+        }
+    }
+    semver::Version::parse(value).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn bundle_version(bundle: &Path) -> Option<String> {
+    let value = plist::Value::from_file(bundle.join("Contents/Info.plist")).ok()?;
+    let raw = value
+        .as_dictionary()?
+        .get("CFBundleShortVersionString")?
+        .as_string()?;
+    parse_app_version(raw).map(|version| version.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn has_upgrade(installed: Option<&str>, available: Option<&str>) -> Option<bool> {
+    let current = parse_app_version(installed?)?;
+    let candidate = parse_app_version(available?)?;
+    Some(candidate.cmp_precedence(&current).is_gt())
 }
 
 #[cfg(target_os = "macos")]
@@ -481,11 +528,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn extract_app_bundle(
-    archive: &Path,
-    extraction_dir: &Path,
-    spec: &NativeAppSpec,
-) -> Result<PathBuf, String> {
+fn extract_catalog(archive: &Path, extraction_dir: &Path) -> Result<(), String> {
     std::fs::create_dir(extraction_dir).map_err(|_| "无法创建 CI 应用包解压目录。".to_string())?;
     extractor::extract_zip_contents_with_limit(
         archive,
@@ -522,7 +565,7 @@ fn extract_app_bundle(
     if seen.len() != NATIVE_APPS.len() {
         return Err("CI 应用包缺少已登记的应用。".into());
     }
-    Ok(extraction_dir.join(spec.bundle_name))
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -582,11 +625,13 @@ fn ensure_managed_apps_dir() -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn install_macos(id: &str) -> Result<String, String> {
+fn with_verified_catalog<T>(
+    selected: Option<&NativeAppSpec>,
+    consume: impl FnOnce(&Path, &VerifiedRun) -> Result<T, String>,
+) -> Result<T, String> {
     if std::env::consts::ARCH != "aarch64" {
         return Err("这两款 CI 预编译应用目前只支持 Apple Silicon Mac。".into());
     }
-    let spec = app_spec(id).ok_or_else(|| "未登记的原生工具箱应用".to_string())?;
     let gh = find_gh_cli().ok_or_else(|| {
         "未找到 GitHub CLI。请先安装 gh，并登录可访问私有应用仓库的 GitHub 账号。".to_string()
     })?;
@@ -598,7 +643,8 @@ fn install_macos(id: &str) -> Result<String, String> {
         return Err("GitHub CLI 尚未登录。请先在终端运行 `gh auth login`。".into());
     }
 
-    let work_dir = extractor::make_work_dir(&format!("native-artifact-{}", spec.id))?;
+    let operation = selected.map_or("check", |app| app.id);
+    let work_dir = extractor::make_work_dir(&format!("native-artifact-{operation}"))?;
     let result = (|| {
         let current_main_sha = git_main_commit(&gh, &work_dir)?;
         let run_json = latest_ci_run_json(&gh, &work_dir)?;
@@ -618,13 +664,53 @@ fn install_macos(id: &str) -> Result<String, String> {
         }
 
         let extraction_dir = work_dir.join("extracted");
-        let app_bundle = extract_app_bundle(&archive, &extraction_dir, spec)?;
-        verify_native_bundle(&app_bundle, spec)?;
-
+        extract_catalog(&archive, &extraction_dir)?;
+        for spec in selected.map_or(NATIVE_APPS.as_slice(), std::slice::from_ref) {
+            verify_native_bundle(&extraction_dir.join(spec.bundle_name), spec)?;
+        }
         if git_main_commit(&gh, &work_dir)? != run.head_sha {
             return Err("下载期间 main 已更新；请等待新提交通过 CI 后重试。".into());
         }
+        consume(&extraction_dir, &run)
+    })();
+    extractor::cleanup_work_dir(&work_dir);
+    result
+}
 
+/// Explicit, host-only check. No app is started or moved out of staging.
+pub fn check_versions() -> crate::error::AppResult<Vec<NativeAppMarketItem>> {
+    #[cfg(target_os = "macos")]
+    {
+        if std::env::consts::ARCH != "aarch64" {
+            return Err(crate::error::AppError::unsupported(
+                "Apple Silicon required",
+            ));
+        }
+        with_verified_catalog(None, |dir, _| {
+            Ok(NATIVE_APPS
+                .iter()
+                .map(|spec| {
+                    let mut item = market_item(spec);
+                    item.available_version = bundle_version(&dir.join(spec.bundle_name));
+                    item.update_available = has_upgrade(
+                        item.installed_version.as_deref(),
+                        item.available_version.as_deref(),
+                    );
+                    item
+                })
+                .collect())
+        })
+        .map_err(|error| crate::error::AppError::new("NATIVE_APP_CHECK_FAILED", error))
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err(crate::error::AppError::unsupported("macOS required"))
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos(id: &str) -> Result<String, String> {
+    let spec = app_spec(id).ok_or_else(|| "未登记的原生工具箱应用".to_string())?;
+    with_verified_catalog(Some(spec), |dir, run| {
+        let app_bundle = dir.join(spec.bundle_name);
         let applications = ensure_managed_apps_dir()?;
         let target = applications.join(spec.bundle_name);
         match std::fs::symlink_metadata(&target) {
@@ -645,9 +731,7 @@ fn install_macos(id: &str) -> Result<String, String> {
             target.display(),
             &run.head_sha[..12]
         ))
-    })();
-    extractor::cleanup_work_dir(&work_dir);
-    result
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -848,6 +932,20 @@ mod tests {
             }]
         })
         .to_string()
+    }
+
+    #[test]
+    fn compares_marketing_versions_without_guessing_missing_or_invalid_values() {
+        assert_eq!(has_upgrade(Some("1.9"), Some("1.10.0")), Some(true));
+        assert_eq!(
+            has_upgrade(Some("1.2.3+ci.4"), Some("1.2.3+ci.8")),
+            Some(false)
+        );
+        assert_eq!(has_upgrade(Some("2.0.0"), Some("2.0.0-rc.1")), Some(false));
+        assert_eq!(has_upgrade(Some("2"), Some("1.9.9")), Some(false));
+        assert_eq!(has_upgrade(None, Some("1.0")), None);
+        assert_eq!(has_upgrade(Some("1.0"), Some("development")), None);
+        assert_eq!(has_upgrade(Some("1.0"), None), None);
     }
 
     #[test]

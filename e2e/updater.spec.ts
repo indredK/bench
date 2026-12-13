@@ -46,14 +46,14 @@ function updaterHandlers(mode: "download" | "cancel" | "fail") {
 async function openUpdaterDialog(page: Page) {
   // 更新入口当前在「软件设置 → 关于」标签页（updater.checkNow 按钮触发
   // interactive check，UpdateDialog 随之打开）。
-  await page.getByRole("button", { name: /软件设置|Settings/ }).click()
+  await page.getByRole("button", { name: /^(软件设置|Preferences)$/ }).click()
   const settings = page.getByRole("dialog")
   await expect(settings).toBeVisible({ timeout: 15_000 })
   // 设置页 tab 是普通 button（无 ARIA tab 角色），按文本定位。
   await settings.getByRole("button", { name: /关于|About/ }).click()
-  await settings.getByRole("button", { name: /检查更新|Check for updates/ }).click()
+  await settings.getByRole("button", { name: /^(检查更新|Check for Updates)$/ }).click()
   await expect(
-    page.getByRole("dialog").filter({ hasText: /软件更新|Software update/ }),
+    page.getByRole("dialog").filter({ hasText: /软件更新|Software Update/ }),
   ).toBeVisible({
     timeout: 15_000,
   })
@@ -98,4 +98,43 @@ test("install failure shows a retryable error instead of an empty success", asyn
     timeout: 15_000,
   })
   await expect(page.getByRole("button", { name: /重试|Retry/ })).toBeVisible()
+  await expect(page.getByText(/重新下载完整更新包|download the full package again/)).toBeVisible()
 })
+
+for (const language of ["zh", "en"] as const) {
+  test(`updater selects ${language} notes and keeps the shared section`, async ({
+    page,
+  }, testInfo) => {
+    const body =
+      "## 中文\n### Features\n- 让账号详情适应窄屏\n## English\n### Features\n- Fit account details on narrow screens\n## Links\n- Readme"
+    await gotoWithMockedTauri(page, "/quick-launch", {
+      language,
+      handlers: {
+        ...updaterHandlers("download"),
+        check_for_app_update: { ...UPDATE_AVAILABLE, body },
+      },
+    })
+    await openUpdaterDialog(page)
+    const dialog = page.getByRole("dialog", {
+      name: language === "zh" ? "软件更新" : "Software Update",
+    })
+    await expect(
+      dialog.getByRole("heading", { name: language === "zh" ? "新功能" : "Features" }),
+    ).toBeVisible()
+    await expect(
+      dialog.getByText(
+        language === "zh" ? "让账号详情适应窄屏" : "Fit account details on narrow screens",
+      ),
+    ).toBeVisible()
+    await expect(
+      dialog.getByText(
+        language === "en" ? "让账号详情适应窄屏" : "Fit account details on narrow screens",
+      ),
+    ).toHaveCount(0)
+    await expect(dialog.getByText("Readme", { exact: true })).toBeVisible()
+    await dialog.screenshot({
+      path: testInfo.outputPath(`updater-${language}.png`),
+      animations: "disabled",
+    })
+  })
+}

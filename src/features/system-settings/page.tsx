@@ -1,12 +1,12 @@
 /**
  * System Settings Page / 系统设置页面: main page view.
  *
- * v2 — 重设计: 9 个 Tab → 3 个 Tab (外观/安全/系统)，
+ * 外观、安全、系统和高级四个分区，
  * SettingsDialog 内容合并入此页，devtools/diagnostics/info 移入独立页面。
  */
 import { useEffect, useState, useCallback, useMemo } from "react"
 import { useTranslation } from "react-i18next"
-import { PageHeader, PageShell, PageTabs } from "@/components/layout/PageHeader"
+import { PageBody, PageHeader, PageShell, PageTabs } from "@/components/layout/PageHeader"
 import { toast } from "sonner"
 import { Loader2Icon, ExternalLink, FolderOpen, Search, X } from "lucide-react"
 import { systemSettingsUseCases } from "@/features/system-settings/services/system-settings.use-cases"
@@ -20,7 +20,6 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
-import { ScrollableArea } from "@/components/common/ScrollableArea"
 import {
   Select,
   SelectContent,
@@ -43,7 +42,8 @@ import { LockScreenSection } from "./components/sections/LockScreenSection"
 import { KeyboardSection } from "./components/sections/KeyboardSection"
 import { DisplayDockSection } from "./components/sections/DisplayDockSection"
 import { QuickActionsSection } from "./components/sections/QuickActionsSection"
-import { AppAuthorizeSection } from "./components/sections/AppAuthorizeSection"
+import { AdvancedSection } from "@/features/system-settings/components/sections/AdvancedSection"
+import type { LaunchGroup } from "@/features/system-settings/hooks/useLaunchServices"
 import { openPlatformDialog } from "@/platform/dialog"
 import { searchSettings } from "./search-index"
 
@@ -59,14 +59,11 @@ function createInitialPageLoadingState() {
   const s = useSystemSettingsStore.getState()
   const snapshotLoaded = isSnapshotLoaded(s.loadedTabs)
   const systemLoaded = s.loadedTabs.has("system")
-  const advancedLoaded = s.loadedTabs.has("advanced")
 
   return {
     snapshotReadLoading: !snapshotLoaded,
     browserReadLoading: !systemLoaded,
     loginItemsLoading: !systemLoaded,
-    launchAgentsLoading: !advancedLoaded,
-    launchDaemonsLoading: !advancedLoaded,
   }
 }
 
@@ -147,20 +144,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
     () => createInitialPageLoadingState().loginItemsLoading,
   )
   const [loginItemsError, setLoginItemsError] = useState("")
-  const [launchAgents, setLaunchAgents] = useState<
-    { name: string; path: string; enabled: boolean }[]
-  >([])
-  const [launchAgentsLoading, setLaunchAgentsLoading] = useState(
-    () => createInitialPageLoadingState().launchAgentsLoading,
-  )
-  const [launchAgentsError, setLaunchAgentsError] = useState("")
-  const [launchDaemons, setLaunchDaemons] = useState<
-    { name: string; path: string; enabled: boolean }[]
-  >([])
-  const [launchDaemonsLoading, setLaunchDaemonsLoading] = useState(
-    () => createInitialPageLoadingState().launchDaemonsLoading,
-  )
-  const [launchDaemonsError, setLaunchDaemonsError] = useState("")
+  const [advancedGroup, setAdvancedGroup] = useState<LaunchGroup>("agents")
   const [loginItemToRemove, setLoginItemToRemove] = useState<string | null>(null)
   // TCC 权限重置：需要输入 Bundle ID，故用「输入 + 二次确认」一体的对话框
   // （原先的 window.prompt 在本应用 WebView 里不可用）。
@@ -213,7 +197,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
   const loadTabSettings = useCallback(
     async (tab: SettingsTab, force = false) => {
       const s = useSystemSettingsStore.getState()
-      if (!force && tab !== "advanced" && s.loadedTabs.has(tab)) {
+      if (!force && s.loadedTabs.has(tab)) {
         hydrateCachedTab(tab, s)
         return
       }
@@ -282,45 +266,18 @@ export default function SystemSettings(_props: SystemSettingsProps) {
         }
         return
       }
-
-      setLaunchAgentsLoading(true)
-      setLaunchDaemonsLoading(true)
-      setLaunchAgentsError("")
-      setLaunchDaemonsError("")
-      const [agentsResult, daemonsResult] = await Promise.allSettled([
-        systemSettingsUseCases.getLaunchAgents(),
-        systemSettingsUseCases.getLaunchDaemons(),
-      ])
-      if (agentsResult.status === "fulfilled") {
-        setLaunchAgents(agentsResult.value)
-      } else {
-        setLaunchAgentsError(
-          translateError(t, agentsResult.reason, t("systemSettings.loadFailedTitle")),
-        )
-      }
-      if (daemonsResult.status === "fulfilled") {
-        setLaunchDaemons(daemonsResult.value)
-      } else {
-        setLaunchDaemonsError(
-          translateError(t, daemonsResult.reason, t("systemSettings.loadFailedTitle")),
-        )
-      }
-      setLaunchAgentsLoading(false)
-      setLaunchDaemonsLoading(false)
-      if (agentsResult.status === "fulfilled" && daemonsResult.status === "fulfilled") {
-        s.markTabLoaded(tab)
-      }
     },
     [hydrateCachedTab, t],
   )
 
   useEffect(() => {
-    if (systemSettingsUseCases.isAvailable()) {
+    if (store.activeTab !== "advanced" && systemSettingsUseCases.isAvailable()) {
       void loadTabSettings(store.activeTab)
     }
   }, [store.activeTab, loadTabSettings])
 
   const handleTabChange = (tab: SettingsTab) => {
+    setSearchQuery("")
     store.setActiveTab(tab)
   }
 
@@ -1058,91 +1015,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
       // 高级 Advanced
       // ═══════════════════════════════════════════
       case "advanced":
-        return (
-          <div className="space-y-4">
-            <AppAuthorizeSection />
-
-            <SettingGroup title={t("systemSettings.login.launchAgents")}>
-              {launchAgentsError ? (
-                <SettingsSectionState
-                  status="error"
-                  error={launchAgentsError}
-                  onRetry={() => void loadTabSettings("advanced", true)}
-                >
-                  <div />
-                </SettingsSectionState>
-              ) : launchAgentsLoading ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled
-                  aria-label={t("common.loading")}
-                  className="gap-1.5"
-                >
-                  <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-                </Button>
-              ) : launchAgents.length === 0 ? (
-                <p className="text-muted-foreground py-2 text-xs">
-                  {t("systemSettings.login.noAgents")}
-                </p>
-              ) : (
-                <div className="space-y-0.5">
-                  {launchAgents.map((agent) => (
-                    <div
-                      key={agent.path}
-                      className="hover:bg-muted/50 flex items-center justify-between rounded px-2 py-1.5 transition-colors"
-                    >
-                      <span className="truncate text-sm">{agent.name || t("common.unknown")}</span>
-                      <Badge variant="secondary" className="text-xs">
-                        {agent.path.split("/").pop()}
-                      </Badge>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </SettingGroup>
-
-            <SettingGroup title={t("systemSettings.login.launchDaemons")}>
-              {launchDaemonsError ? (
-                <SettingsSectionState
-                  status="error"
-                  error={launchDaemonsError}
-                  onRetry={() => void loadTabSettings("advanced", true)}
-                >
-                  <div />
-                </SettingsSectionState>
-              ) : launchDaemonsLoading ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled
-                  aria-label={t("common.loading")}
-                  className="gap-1.5"
-                >
-                  <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-                </Button>
-              ) : launchDaemons.length === 0 ? (
-                <p className="text-muted-foreground py-2 text-xs">
-                  {t("systemSettings.login.noDaemons")}
-                </p>
-              ) : (
-                <div className="space-y-0.5">
-                  {launchDaemons.map((daemon) => (
-                    <div
-                      key={daemon.path}
-                      className="hover:bg-muted/50 flex items-center justify-between rounded px-2 py-1.5 transition-colors"
-                    >
-                      <span className="truncate text-sm">{daemon.name || t("common.unknown")}</span>
-                      <Badge variant="secondary" className="text-xs">
-                        {daemon.path.split("/").pop()}
-                      </Badge>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </SettingGroup>
-          </div>
-        )
+        return <AdvancedSection initialGroup={advancedGroup} />
 
       default:
         return null
@@ -1172,11 +1045,12 @@ export default function SystemSettings(_props: SystemSettingsProps) {
             />
           }
           actions={
-            <div className="relative w-56">
+            <div className="relative w-40 xl:w-56">
               <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2" />
               <Input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label={t("systemSettings.search.placeholder")}
                 placeholder={t("systemSettings.search.placeholder")}
                 className="h-8 pr-8 pl-8 text-sm"
               />
@@ -1196,7 +1070,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
         />
 
         {/* Content area */}
-        <ScrollableArea className="flex-1 space-y-4 py-1" wrapperClassName="flex flex-1 min-h-0">
+        <PageBody key={searchQuery ? "search" : store.activeTab} className="min-w-0 py-1">
           {searchQuery ? (
             searchResults.length === 0 ? (
               <p className="text-muted-foreground py-8 text-center text-sm">
@@ -1209,10 +1083,16 @@ export default function SystemSettings(_props: SystemSettingsProps) {
                     key={`${result.tab}-${result.labelKey}-${idx}`}
                     variant="ghost"
                     onClick={() => {
+                      if (result.tab === "advanced") {
+                        setAdvancedGroup(
+                          result.sectionKey === "systemSettings.login.launchDaemons"
+                            ? "daemons"
+                            : "agents",
+                        )
+                      }
                       handleTabChange(result.tab)
-                      setSearchQuery("")
                     }}
-                    className="hover:bg-muted/50 hover:border-border w-full rounded-lg border border-transparent p-3 text-left"
+                    className="hover:bg-muted/50 hover:border-border h-auto w-full flex-col items-stretch gap-1 rounded-lg border border-transparent p-3 text-left whitespace-normal"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-medium">{result.label}</span>
@@ -1225,7 +1105,9 @@ export default function SystemSettings(_props: SystemSettingsProps) {
                         {result.desc}
                       </p>
                     )}
-                    <p className="text-muted-foreground/70 mt-1 text-xs">{result.section}</p>
+                    {result.section !== result.label && (
+                      <span className="text-muted-foreground text-xs">{result.section}</span>
+                    )}
                   </Button>
                 ))}
               </div>
@@ -1233,7 +1115,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
           ) : (
             renderTabContent()
           )}
-        </ScrollableArea>
+        </PageBody>
 
         {loginItemToRemove && (
           <DestructiveConfirmDialog

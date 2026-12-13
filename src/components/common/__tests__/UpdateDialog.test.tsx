@@ -50,6 +50,7 @@ vi.mock("react-i18next", () => ({
         "updater.updateStateChangedDescription":
           "The update changed after the last check. Please check again.",
         "updater.releaseNotes": "Release Notes",
+        "updater.notesFeatures": "Features",
         "updater.technicalDetails": "Technical details",
         "updater.close": "Close",
         "updater.installNow": "Download and Install",

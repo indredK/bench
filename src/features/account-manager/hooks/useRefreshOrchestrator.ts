@@ -58,7 +58,7 @@ export function useRefreshOrchestrator() {
     ) => {
       const { code } = parseCommandError(error)
       if (code === "INVALID_INPUT") {
-        toast.error(translateError(t, error, t(fallbackKey, options?.values)))
+        toast.error(translateError(t, error, t(fallbackKey, options?.values ?? {})))
         return
       }
       useAccountManagerStore

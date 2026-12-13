@@ -11,7 +11,7 @@ import { ExternalLink, Loader2, Package, RefreshCw, Trash2 } from "lucide-react"
 import { DestructiveConfirmDialog } from "@/components/common/DestructiveConfirmDialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import type { AppErrorShape } from "@/lib/tauri/errors"
+import type { useNativeAppsController } from "@/features/integrations/hooks/useNativeAppsController"
 import type { NativeAppMarketItem } from "@/lib/tauri/types/extension-center"
 
 const appLabelKeys = {
@@ -23,20 +23,15 @@ export function NativeAppsSection({
   apps,
   loading,
   error,
-  busyIds,
+  checked,
+  checking,
+  checkVersions,
+  busy,
   refresh,
   runAction,
-}: {
-  apps: NativeAppMarketItem[]
-  loading: boolean
-  error: AppErrorShape | null
-  busyIds: string[]
-  refresh: () => void
-  runAction: (
-    appId: NativeAppMarketItem["id"],
-    action: "install" | "open" | "uninstall",
-  ) => Promise<void>
-}) {
+}: ReturnType<typeof useNativeAppsController>) {
+  const blocked = loading || !!busy
+  const supported = apps.some((app) => app.supported)
   const { t } = useTranslation()
   const [uninstallTarget, setUninstallTarget] = useState<NativeAppMarketItem | null>(null)
   const uninstallTargetName = uninstallTarget
@@ -48,32 +43,69 @@ export function NativeAppsSection({
       className="flex min-h-0 min-w-0 flex-col gap-2 rounded-lg border p-4"
       aria-labelledby="native-apps-heading"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="native-apps-heading" className="text-sm font-semibold">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="native-apps-heading" className="mr-auto text-sm font-semibold">
           {t("integrations.nativeApps.title")}
         </h2>
+        {supported && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={blocked}
+            onClick={checkVersions}
+            aria-describedby="native-check-hint"
+          >
+            {checking && <Loader2 className="animate-spin" />}
+            {checking
+              ? t("integrations.nativeApps.checking")
+              : t("integrations.nativeApps.checkVersions")}
+          </Button>
+        )}
         <Button
           size="icon-sm"
           variant="ghost"
-          disabled={loading}
+          disabled={blocked}
           onClick={refresh}
           aria-label={t("integrations.refresh")}
           title={t("integrations.refresh")}
         >
-          {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+          {loading && !checking ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <RefreshCw size={14} />
+          )}
         </Button>
       </div>
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        {t("integrations.nativeApps.sourceDisclosure")}
-      </p>
+      {supported && (
+        <p id="native-check-hint" className="text-muted-foreground text-xs leading-relaxed">
+          {t("integrations.nativeApps.checkHint")}
+        </p>
+      )}
+      <details className="text-muted-foreground text-xs leading-relaxed">
+        <summary className="cursor-pointer">{t("integrations.nativeApps.source")}</summary>
+        <p className="mt-1">{t("integrations.nativeApps.sourceDisclosure")}</p>
+      </details>
 
       {error && (
-        <div className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-          <p>{t("integrations.nativeApps.loadFailed")}</p>
+        <div
+          role="alert"
+          className="border-destructive/30 bg-destructive/5 text-destructive rounded border p-3 text-sm"
+        >
+          <p>
+            {error.remote
+              ? t("integrations.nativeApps.checkFailed")
+              : t("integrations.nativeApps.loadFailed")}
+          </p>
           <p className="mt-1 font-mono text-xs break-all opacity-80">
             [{error.code}] {error.message}
           </p>
-          <Button variant="outline" size="sm" className="mt-2" onClick={refresh}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            disabled={blocked}
+            onClick={error.remote ? checkVersions : refresh}
+          >
             {t("integrations.retry")}
           </Button>
         </div>
@@ -91,19 +123,19 @@ export function NativeAppsSection({
       ) : (
         <div className="divide-y rounded-lg border">
           {apps.map((app) => {
-            const busy = busyIds.includes(app.id)
+            const action = busy?.id === app.id ? busy.action : null
             const contentKey = appLabelKeys[app.id]
             return (
               <article key={app.id} className="flex min-w-0 flex-col gap-1 px-3 py-2">
-                <div className="flex min-w-0 items-center gap-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <div className="bg-muted flex size-8 shrink-0 items-center justify-center rounded-md">
                     <Package size={16} aria-hidden="true" />
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-sm font-medium">
+                  <div className="min-w-32 flex-1">
+                    <h3 className="text-sm font-medium break-words">
                       {t(`integrations.nativeApps.apps.${contentKey}.name`)}
                     </h3>
-                    <p className="text-muted-foreground truncate text-xs">
+                    <p className="text-muted-foreground text-xs break-words">
                       {t(`integrations.nativeApps.apps.${contentKey}.description`)}
                     </p>
                   </div>
@@ -111,6 +143,8 @@ export function NativeAppsSection({
                     <Badge variant="outline">{t("integrations.nativeApps.unsupported")}</Badge>
                   ) : app.conflict ? (
                     <Badge variant="destructive">{t("integrations.nativeApps.pathConflict")}</Badge>
+                  ) : checked && app.updateAvailable ? (
+                    <Badge>{t("integrations.nativeApps.upgrade")}</Badge>
                   ) : app.installed ? (
                     <Badge variant="secondary">{t("integrations.nativeApps.installed")}</Badge>
                   ) : null}
@@ -119,11 +153,11 @@ export function NativeAppsSection({
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={busy}
+                        disabled={blocked}
                         onClick={() => runAction(app.id, "open")}
                       >
                         <ExternalLink size={14} />
-                        {busy
+                        {action === "open"
                           ? t("integrations.nativeApps.opening")
                           : t("integrations.nativeApps.open")}
                       </Button>
@@ -131,10 +165,10 @@ export function NativeAppsSection({
                     {!app.installed && app.supported && !app.conflict && (
                       <Button
                         size="sm"
-                        disabled={busy}
+                        disabled={blocked}
                         onClick={() => runAction(app.id, "install")}
                       >
-                        {busy
+                        {action === "install"
                           ? t("integrations.nativeApps.installing")
                           : t("integrations.nativeApps.install")}
                       </Button>
@@ -144,7 +178,7 @@ export function NativeAppsSection({
                         size="icon-sm"
                         variant="ghost"
                         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        disabled={busy}
+                        disabled={blocked}
                         onClick={() => setUninstallTarget(app)}
                         aria-label={t("integrations.nativeApps.uninstall")}
                         title={t("integrations.nativeApps.uninstall")}
@@ -154,8 +188,32 @@ export function NativeAppsSection({
                     )}
                   </div>
                 </div>
+                {app.supported && !app.conflict && (app.installed || checked) && (
+                  <div
+                    className="text-muted-foreground flex flex-wrap gap-x-3 text-xs [overflow-wrap:anywhere] tabular-nums"
+                    role="status"
+                  >
+                    {app.installed && (
+                      <span>
+                        {t("integrations.nativeApps.localVersion", {
+                          version: app.installedVersion ?? t("common.unknown"),
+                        })}
+                      </span>
+                    )}
+                    {checked && (
+                      <span>
+                        {t("integrations.nativeApps.ciVersion", {
+                          version: app.availableVersion ?? t("common.unknown"),
+                        })}
+                      </span>
+                    )}
+                    {checked && app.installed && app.updateAvailable === null && (
+                      <span>{t("integrations.nativeApps.incomparable")}</span>
+                    )}
+                  </div>
+                )}
                 {app.conflict && (
-                  <p className="text-xs text-red-700">
+                  <p className="text-destructive text-xs">
                     {t("integrations.nativeApps.pathConflictDescription")}
                   </p>
                 )}
@@ -182,7 +240,7 @@ export function NativeAppsSection({
         consequence={t("integrations.nativeApps.uninstallConsequence")}
         confirmLabel={t("integrations.nativeApps.uninstall")}
         cancelLabel={t("integrations.cancel")}
-        loading={uninstallTarget ? busyIds.includes(uninstallTarget.id) : false}
+        loading={!!uninstallTarget && busy?.id === uninstallTarget.id}
         onConfirm={() => {
           if (!uninstallTarget) return
           return runAction(uninstallTarget.id, "uninstall")

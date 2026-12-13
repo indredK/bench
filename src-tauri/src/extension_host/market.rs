@@ -358,6 +358,25 @@ pub async fn native_app_market_list(
         .map_err(|error| AppError::internal(format!("native_app_market_list task: {error}")))
 }
 
+/// Checking the private CI package requires an explicit host request. A second
+/// window/navigation cannot start another download while the first is active.
+#[tauri::command]
+pub async fn native_app_check_versions(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> AppResult<Vec<crate::app_manager::native_apps::NativeAppMarketItem>> {
+    ensure_native_market_host_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<crate::app_manager::state::AppManagerState>();
+        let _guard = state
+            .try_lock_operation("bench-native-app:check-versions")
+            .ok_or_else(|| AppError::new("NATIVE_APP_CHECK_BUSY", "Version check in progress"))?;
+        crate::app_manager::native_apps::check_versions()
+    })
+    .await
+    .map_err(|e| AppError::task_failed(format!("native_app_check_versions: {e}")))?
+}
+
 async fn run_native_app_operation(
     app_id: String,
     app: AppHandle,

@@ -27,7 +27,7 @@ pub struct LoginItem {
 pub struct LaunchService {
     pub name: String,
     pub path: String,
-    pub enabled: bool,
+    pub enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

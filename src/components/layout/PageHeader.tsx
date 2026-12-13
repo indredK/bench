@@ -34,8 +34,8 @@ export function PageHeader({
   className?: string
 }) {
   return (
-    <header className={cn("flex h-12 shrink-0 items-center gap-4 border-b", className)}>
-      <div className={cn("min-w-0", nav ? "max-w-[16rem] shrink-0" : "flex-1")}>
+    <header className={cn("flex h-12 shrink-0 items-center gap-2 border-b xl:gap-4", className)}>
+      <div className={cn("min-w-0", nav ? "max-w-32 shrink-0 lg:max-w-40 xl:max-w-64" : "flex-1")}>
         <h1 className="truncate text-base leading-tight font-semibold" title={title}>
           {title}
         </h1>
@@ -67,7 +67,7 @@ export function PageTabs<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className="flex h-full min-w-0 items-stretch gap-1 overflow-x-auto"
+      className="flex h-full min-w-0 items-stretch gap-1 overflow-x-auto overflow-y-hidden"
     >
       {items.map((item) => {
         const active = item.id === value
@@ -77,9 +77,25 @@ export function PageTabs<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            onKeyDown={(event) => {
+              const index = items.indexOf(item)
+              const next = {
+                ArrowRight: (index + 1) % items.length,
+                ArrowLeft: (index + items.length - 1) % items.length,
+                Home: 0,
+                End: items.length - 1,
+              }[event.key]
+              if (typeof next !== "number") return
+              event.preventDefault()
+              event.currentTarget.parentElement
+                ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                [next]?.focus()
+              onChange(items[next].id)
+            }}
             onClick={() => onChange(item.id)}
             className={cn(
-              "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 text-xs font-medium whitespace-nowrap transition-colors",
+              "flex shrink-0 items-center gap-1.5 border-b-2 px-2 text-xs font-medium whitespace-nowrap transition-colors xl:px-3",
               active
                 ? "border-primary text-primary"
                 : "text-muted-foreground hover:text-foreground hover:border-border border-transparent",
@@ -101,7 +117,14 @@ export function PageTabs<T extends string>({
 
 /** 页面骨架：标题栏固定，主体占满剩余高度。 */
 export function PageShell({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("flex h-full min-h-0 flex-col gap-3", className)}>{children}</div>
+  return (
+    <div
+      data-slot="page-shell"
+      className={cn("flex h-full min-h-0 min-w-0 flex-col gap-3", className)}
+    >
+      {children}
+    </div>
+  )
 }
 
 /** 页面主体：唯一的滚动容器；内容放得下时不出现滚动条。 */

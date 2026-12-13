@@ -134,10 +134,9 @@ pub fn setup_tray(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>
     sync_autostart_check(app.handle(), &autostart);
 
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(tauri::image::Image::from_bytes(include_bytes!(
+        .icon_templated(tauri::image::Image::from_bytes(include_bytes!(
             "../icons/tray-icon.png"
         ))?)
-        .icon_as_template(true)
         .menu(&menu)
         // 左键单击显示主窗口, 右键单击弹出菜单 (macOS/Windows 原生右键菜单行为)
         .show_menu_on_left_click(false)

@@ -32,7 +32,7 @@ pub fn read_app_update_yml(install_path: &str) -> Result<AppUpdateYml, String> {
 }
 
 pub fn parse_app_update_yml(yml: &str) -> Result<AppUpdateYml, String> {
-    serde_yaml::from_str::<AppUpdateYml>(yml).map_err(|e| format!("SU_ELEC_YML: {e}"))
+    serde_saphyr::from_str::<AppUpdateYml>(yml).map_err(|e| format!("SU_ELEC_YML: {e}"))
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -54,7 +54,7 @@ pub struct LatestMacFile {
 }
 
 pub fn parse_latest_mac_yml(yml: &str) -> Result<LatestMacYml, String> {
-    serde_yaml::from_str(yml).map_err(|e| format!("SU_ELEC_YML: {e}"))
+    serde_saphyr::from_str(yml).map_err(|e| format!("SU_ELEC_YML: {e}"))
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -397,6 +397,21 @@ releaseDate: '2026-01-15T10:00:00.000Z'
         assert_eq!(parsed.files.len(), 2);
         assert_eq!(parsed.files[0].url, "VSCode-1.86.0-mac.zip");
         assert_eq!(parsed.files[0].size, Some(92341234));
+    }
+
+    #[test]
+    fn preserves_quoted_versions_and_multiline_notes_and_rejects_invalid_feeds() {
+        let feed = "version: '2.0.0-beta.1'\nreleaseNotes: |-\n  Fix: issue #42\n  更新说明\n";
+        let parsed = parse_latest_mac_yml(feed).expect("valid feed");
+        assert_eq!(parsed.version, "2.0.0-beta.1");
+        assert_eq!(
+            parsed.release_notes.as_deref(),
+            Some("Fix: issue #42\n更新说明")
+        );
+        assert!(parse_latest_mac_yml("version: 2.0.0\nfiles: [")
+            .unwrap_err()
+            .starts_with("SU_ELEC_YML:"));
+        assert!(parse_app_update_yml("owner: missing-provider").is_err());
     }
 
     #[test]

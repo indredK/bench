@@ -14,9 +14,7 @@
  *   node scripts/ci/stub-sidecar.mjs           # 生成占位文件（幂等）
  *   node scripts/ci/stub-sidecar.mjs --clean   # 删除占位/产物文件
  *
- * --clean 的必要性：build-bench-host.mjs 的 up-to-date 检查只比较 mtime，
- * 占位文件比 bench-host 源码新时会误判"已是最新"而跳过真实 release 构建。
- * 因此真实构建（tauri build 冒烟的 beforeBuildCommand）之前必须先清理。
+ * 真实构建前移除 CI 占位文件，确保构建冒烟能验证全新落位路径。
  *
  * 零三方依赖（Node built-ins only，对齐项目约定）。
  */

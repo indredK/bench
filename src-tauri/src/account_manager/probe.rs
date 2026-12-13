@@ -727,7 +727,7 @@ pub async fn run_probe<R: Runtime>(
             });
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
-            b = b.data_store_identifier(webview::account_data_store_identifier(account_id));
+            b = b.profile_identifier(webview::account_data_store_identifier(account_id));
         }
         if let Some(url) = proxy_url {
             if !super::capabilities::network_proxy_available() {

@@ -22,7 +22,7 @@
 │ 站点列表/工具  │ 账号列表/工具  │ 站点+账号详情/操作 │
 └──────────────┴───────────────┴──────────────────┘
 顶部：capability 降级/阻断警告条（degraded/blocked 计数，有则显示）
-窄屏(<1280px)：详情栏隐藏，选中账号时以 Sheet 弹出；回到宽屏自动收起
+窄屏(<1280px) 复用同一详情组件，选中账号时弹出 Sheet。仅选站点时可从标题栏手动打开。
 ```
 
 - 首载：三段式 skeleton（站点/账号/详情）；加载失败显示 `FeatureLoadError`（标题 + 说明 + 重试）。
@@ -87,7 +87,7 @@
 
 ## 5. 详情栏（右栏）
 
-- 标题「详情」+ 操作：打开网站（`openExternal(website)`）。
+- 标题栏保留打开网站操作。选中账号后默认展示「账号信息」，左右方向键切换到「站点信息」。仅选中站点时直接展示站点。长文本在分区内滚动。
 
 - 站点信息区（可滚动）：website（可复制）、备注、创建时间；其下为 **AuthProfile 面板**（已检测时）或「未检测」占位（含「立即检测」按钮）。
 
@@ -95,7 +95,7 @@
 
 - 「重新检测」：`detectStationAuthProfile(stationId, accountId?)`，防重入（`redetectingProfile`）。
 
-- 账号信息区（固定不滚动）：用户名（可复制）、密码（点眼睛 reveal，**30 秒自动隐藏**，有密码时显示 ••••，可复制；加载中禁用）、备注、上次刷新时间、上次登录时间、初次登录时间（`firstLoginAt`，首次探测到 Ready 时回填，历史账号为空隐藏）、Session 到期时间（按 `lastLoginAt + sessionTtlHours` 计算，24 小时内标 near expiry；ttl=0 表示永不过期则隐藏）。
+- 账号信息区（分区内滚动）：用户名（可复制）、密码（点眼睛 reveal，**30 秒自动隐藏**，切换账号、切换到站点分区或卸载详情时清空显示并丢弃过期响应，有密码时显示 ••••，可复制；加载中禁用）、备注、上次刷新时间、上次登录时间、初次登录时间（`firstLoginAt`，首次探测到 Ready 时回填，历史账号为空隐藏）、Session 到期时间（按 `lastLoginAt + sessionTtlHours` 计算，24 小时内标 near expiry；ttl=0 表示永不过期则隐藏）。
 
 - **会话保活块**（仅 persistent 账号显示，紧凑单行）：开关 + 模式（每 N 小时 / 每天定时）+ 参数（小时数 1..=8760 / 时刻 HH:MM）+ 下次执行时间（`Intl.DateTimeFormat` 本地化）；变更即时保存（saving 期间禁用）+「日志」按钮打开账号日志对话框（见 §16）。ephemeral 账号不显示。
 
@@ -228,7 +228,7 @@
 
 ### 逐控件交互（未覆盖项）
 
-- 详情行可复制值（website/username/password）：整值可点击复制 + hover 下划线提示，成功 toast「复制成功」；密码复制独立走 `copyPassword`，失败 toast `copyPasswordFailed`。
+- 详情行可复制值（website/username/password）：非空时通过按钮复制，支持点击、Enter 和空格，悬停时显示下划线，成功 toast「复制成功」；密码复制独立走 `copyPassword`，失败只提示 `copyPasswordFailed`。未保存密码时不显示查看或复制操作。
 
 - 密码 reveal：无密码时眼睛可切换 hidden 态但不显示任何值（显示 "—"）；有密码时 `revealPassword` 失败 toast `revealPasswordFailed`；reveal 加载中眼睛禁用；已 reveal 后再点眼睛直接隐藏（不重新拉取）。
 
@@ -256,7 +256,7 @@
 
 - Session 到期时间行：`lastLoginAt` 缺失、`sessionTtlHours=0`（永久）、或\*\*已过期（到期 ≤ 当前时刻）\*\*时均隐藏；仅未来 24h 内显示 near expiry（现有 §5 未提「已过期隐藏」）。
 
-- 详情栏窄屏 Sheet：选中账号且窗口 <1280px 自动弹出详情 Sheet（`sr-only` 标题 + 描述供读屏），回到宽屏自动收起（matchMedia change 监听，cleanup 正确）。
+- 详情栏窄屏 Sheet：选中账号且窗口 <1280px 自动弹出详情 Sheet（`sr-only` 标题 + 描述供读屏），回到宽屏自动收起。窄屏可用标题栏「详情」再次打开，Esc 关闭。
 
 - 首载骨架 `aria-busy` + `aria-label=加载中`；账号虚拟列表估计行高 112px、overscan 6（`@tanstack/react-virtual`）。
 

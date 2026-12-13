@@ -204,7 +204,7 @@ pub async fn capture_login_fingerprint<R: Runtime>(
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             builder =
-                builder.data_store_identifier(webview::account_data_store_identifier(&account_id));
+                builder.profile_identifier(webview::account_data_store_identifier(&account_id));
         }
 
         let window = builder.build().map_err(|e| {
