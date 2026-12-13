@@ -49,6 +49,10 @@ export function listNativeMarketApps(): Promise<NativeAppMarketItem[]> {
   return invokeTauriCommand(TAURI_COMMANDS.nativeApps.marketList)
 }
 
+export function checkNativeAppVersions(): Promise<NativeAppMarketItem[]> {
+  return invokeTauriCommand(TAURI_COMMANDS.nativeApps.checkVersions)
+}
+
 export function installNativeMarketApp(appId: NativeAppMarketItem["id"]): Promise<OperationResult> {
   return invokeTauriCommand(TAURI_COMMANDS.nativeApps.install, { appId })
 }

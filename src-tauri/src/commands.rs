@@ -337,6 +337,7 @@ macro_rules! app_invoke_handler {
             // P4 market 闭环（宿主窗口专用；不进 ext 网关白名单）
             $crate::extension_host::market::ext_market_list,
             $crate::extension_host::market::native_app_market_list,
+            $crate::extension_host::market::native_app_check_versions,
             $crate::extension_host::market::native_app_install,
             $crate::extension_host::market::native_app_uninstall,
             $crate::extension_host::market::native_app_open,

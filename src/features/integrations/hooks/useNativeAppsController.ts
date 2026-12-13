@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import {
+  checkNativeAppVersions,
   installNativeMarketApp,
   listNativeMarketApps,
   openNativeMarketApp,
@@ -22,26 +23,47 @@ const runNativeAppAction = {
 export function useNativeAppsController() {
   const { t } = useTranslation()
   const [apps, setApps] = useState<NativeAppMarketItem[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<{ code: string; message: string } | null>(null)
-  const [busyIds, setBusyIds] = useState<string[]>([])
-  const fetchingRef = useRef(false)
-  const actionsInFlightRef = useRef(new Set<string>())
+  const [loading, setLoading] = useState(true)
+  const [checking, setChecking] = useState(false)
+  const [checked, setChecked] = useState(false)
+  const [error, setError] = useState<{ code: string; message: string; remote: boolean } | null>(
+    null,
+  )
+  const [busy, setBusy] = useState<{ id: string; action: NativeAppAction } | null>(null)
+  const inFlight = useRef(false)
 
-  const refresh = useCallback(async () => {
-    if (fetchingRef.current) return
-    fetchingRef.current = true
+  // A local refresh never downloads an artifact. Serialize the read after a write
+  // with the write itself so an older catalog cannot replace the final result.
+  const load = useCallback(async (remote: boolean) => {
+    setError(null)
+    setChecking(remote)
     setLoading(true)
     try {
-      setApps(await listNativeMarketApps())
-      setError(null)
+      setApps(await (remote ? checkNativeAppVersions() : listNativeMarketApps()))
+      setChecked(remote)
     } catch (rawError) {
-      setError(parseCommandError(rawError))
+      setError({ ...parseCommandError(rawError), remote })
+      setChecked(false)
     } finally {
+      setChecking(false)
       setLoading(false)
-      fetchingRef.current = false
     }
   }, [])
+
+  const read = useCallback(
+    async (remote: boolean) => {
+      if (inFlight.current) return
+      inFlight.current = true
+      try {
+        await load(remote)
+      } finally {
+        inFlight.current = false
+      }
+    },
+    [load],
+  )
+  const refresh = useCallback(() => read(false), [read])
+  const checkVersions = useCallback(() => read(true), [read])
 
   useEffect(() => {
     void refresh()
@@ -49,28 +71,26 @@ export function useNativeAppsController() {
 
   const runAction = useCallback(
     async (appId: NativeAppMarketItem["id"], action: NativeAppAction) => {
-      if (actionsInFlightRef.current.has(appId)) return
-      actionsInFlightRef.current.add(appId)
-      setBusyIds((current) => [...new Set([...current, appId])])
+      if (inFlight.current) return
+      inFlight.current = true
+      setBusy({ id: appId, action })
       try {
         const result = await runNativeAppAction[action](appId)
         if (!result.success) {
-          toast.error(t(`integrations.nativeApps.${action}Failed`), {
-            description: result.message,
-          })
+          toast.error(t(`integrations.nativeApps.${action}Failed`), { description: result.message })
           return
         }
         toast.success(t(`integrations.nativeApps.${action}Success`))
-        await refresh()
+        if (action !== "open") await load(false)
       } catch (rawError) {
         toast.error(translateError(t, rawError, t(`integrations.nativeApps.${action}Failed`)))
       } finally {
-        actionsInFlightRef.current.delete(appId)
-        setBusyIds((current) => current.filter((value) => value !== appId))
+        inFlight.current = false
+        setBusy(null)
       }
     },
-    [refresh, t],
+    [load, t],
   )
 
-  return { apps, loading, error, busyIds, refresh, runAction }
+  return { apps, loading, checking, checked, error, busy, refresh, checkVersions, runAction }
 }

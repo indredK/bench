@@ -29,5 +29,5 @@ export function makeRegionError(
 
 /** 渲染期取区域错误文案：优先 `errors.<CODE>`，否则回退到 fallbackKey 文案。 */
 export function describeRegionError(t: TFunction, payload: RegionErrorPayload): string {
-  return translateError(t, payload.error, t(payload.fallbackKey, payload.values))
+  return translateError(t, payload.error, t(payload.fallbackKey, payload.values ?? {}))
 }

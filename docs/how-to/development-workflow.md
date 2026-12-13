@@ -84,12 +84,16 @@ Rust 改动涉及窗口构建、托盘、系统 API 或外部命令时，额外�
 
 | 工具                    | 版本        | 说明                                                                                                                               |
 | ----------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Node（本机/开发/主 CI） | `26.8.2`    | 来自 [.node-version](../../.node-version)，CI 用 `node-version-file` 读取                                                          |
+| Node（本机/开发/主 CI） | `26.12.1`   | 来自 [.node-version](../../.node-version)，CI 用 `node-version-file` 读取                                                          |
 | Node（最低支持）        | `>=24.15.0` | `engines.node`；CI `node-compat` job 在 24.15.0 上实跑 install / lint:fe / test:fe / build:fe                                      |
-| pnpm                    | `12.4.2`    | `packageManager`；lockfileVersion 仍 9.0；`pnpm-workspace.yaml` 的 `allowBuilds.lefthook: false` 必须保留（否则 install 直接失败） |
+| pnpm                    | `12.29.0`   | `packageManager`；lockfileVersion 仍 9.0；`pnpm-workspace.yaml` 的 `allowBuilds.lefthook: false` 必须保留（否则 install 直接失败） |
 | Rust                    | `1.98.1`    | CI 在 `dtolnay/rust-toolchain` 上显式传 `toolchain: 1.98.1`，不再跟随 `stable` 浮动                                                |
 
+`pnpm exec tsc --version` 应返回 7.x。构建与类型检查使用 `typescript-native` 别名指向的 TypeScript 7。托管的 i18n 检查仍使用同步语法树 API，`import ts from "typescript"` 通过别名解析到官方 `@typescript/typescript6` 兼容包。验证这两条路径分别运行 `pnpm run build:fe` 和 `pnpm run check:i18n`。Node 类型保持在最低支持的 24.x 分支。
+
 低版本直接运行 bootstrap（`pnpm setup` / `pnpm start`）会得到 `NODE_VERSION_UNSUPPORTED: require >=24.15.0; got …`，而不是模块报错；契约单一来源是 [scripts/lib/node-contract.mjs](../../scripts/lib/node-contract.mjs)。
+
+调试打包用 `pnpm run build:debug`，macOS 只需要应用时可追加 `--bundles app`。仅此脚本加载 `src-tauri/tauri.debug.conf.json`，不生成供分发的更新归档。正式打包继续用 `pnpm run build` 并执行既有私钥签名和发布门禁。两者均先由 Cargo 按锁文件增量构建 bench-host，CI 占位文件不能替代真实二进制。
 
 ### 9.2 提交门禁（本地 Hook）
 
@@ -122,4 +126,4 @@ pnpm run test:extensions -- --market ../kindred-plugin-market/plugin-market/exte
 
 ### 9.5 CI 结构
 
-`.github/workflows/ci-build.yml`：`guards`（格式警告 + lint:fe + rust-crates）、`node-compat`（24.15.0）、`frontend`（test:fe + build:fe）、`rust`（macOS/Windows：cfg → clippy → nextest → build:debug），全部由 `ci-ok` 聚合；`release-build` 挂 `ci-ok`。Action 全部固定到 commit SHA（注释标版本），`pnpm/action-setup` 固定 12.4.2，`taiki-e/install-action` 固定 `cargo-nextest@0.9.144` / `cargo-audit@0.22.2` / `cargo-deny@0.20.2`。格式类检查仍是警告（D-025），正确性检查一律阻断。
+`.github/workflows/ci-build.yml`：`guards`（格式警告 + lint:fe + rust-crates）、`node-compat`（24.15.0）、`frontend`（test:fe + build:fe）、`rust`（macOS/Windows：cfg → clippy → nextest → build:debug），全部由 `ci-ok` 聚合；`release-build` 挂 `ci-ok`。Action 全部固定到 commit SHA（注释标版本），`pnpm/action-setup` 6.1.1 安装 pnpm 12.29.0，`taiki-e/install-action` 固定 `cargo-nextest@0.9.152` / `cargo-audit@0.23.0` / `cargo-deny@0.22.3`。格式类检查仍是警告（D-025），正确性检查一律阻断。

@@ -233,7 +233,7 @@ export function classifyUpdaterError(
   }
 
   if (operation === "restart") {
-    // 重启失败: 保留已下载产物状态, 提示可重试 (A3-2)。
+    // 重启失败: 保留安装成功状态, 提示可重试 (A3-2)。
     return {
       kind: "restartFailed",
       operation,

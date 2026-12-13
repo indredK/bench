@@ -58,7 +58,8 @@ export interface LoginItem {
 export interface LaunchService {
   name: string
   path: string
-  enabled: boolean
+  /** Listing a plist does not establish the live launchd state. */
+  enabled: boolean | null
 }
 
 export interface TccPermission {

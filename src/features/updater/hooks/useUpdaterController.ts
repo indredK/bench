@@ -235,7 +235,7 @@ export function useUpdaterController() {
         return
       }
       const errorInfo = classifyUpdaterError(error, "install", t("updater.errors.installFailed"))
-      // 安装阶段失败: 进入 partial 状态, 保留已下载进度供重试 (A3-3)。
+      // 仅展示本次尝试的进度，重试会从头下载。
       useUpdaterStore.setState({
         status: "installFailed",
         error: errorInfo.message,
@@ -275,7 +275,7 @@ export function useUpdaterController() {
     try {
       await restartAfterUpdate()
     } catch (error) {
-      // 重启失败: 保留已下载产物状态并给出可重试的显式错误 (A3-2)。
+      // 重启失败: 保留安装成功状态并给出可重试的显式错误 (A3-2)。
       const errorInfo = classifyUpdaterError(error, "restart", t("updater.errors.restartFailed"))
       useUpdaterStore.setState({ status: "error", error: errorInfo.message, errorInfo })
     }

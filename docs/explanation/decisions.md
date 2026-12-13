@@ -1,6 +1,12 @@
 # Bench 决策日志
 
-本文件只记录仍影响当前实现的方向性取舍；“做什么”以 [ROADMAP.md](../roadmap/ROADMAP.md) 为准，当前风险以 [audit-report.md](./audit-report.md) 为准。已推翻和已完成历史由 Git 保留。
+本文件只记录仍影响当前实现的方向性取舍；“做什么”以 [DIRECTION.md](../roadmap/DIRECTION.md) 为准，当前风险以 [audit-report.md](./audit-report.md) 为准。已推翻和已完成历史由 Git 保留。
+
+## D-044 · 显式检查原生应用版本，区分更新元数据与下载内容
+
+- 2026-12-13 采纳。跨端接入打开时只读本地应用，手动检查时才下载私有 CI 包。两款应用共用一次归档校验，复用安装路径的来源和签名约束。比较 CFBundleShortVersionString，未知版本保持未知。版本提示不授权覆盖或卸载。
+- Bench 自身更新保留现有 minisign 验签链。收起对话框允许继续，取消后重新下载。双语说明由发布者提供，客户端本地选取。若未来支持断点续传，先补齐缓存失效与整包签名验证的测试。
+- 两项取舍分别见 [跨端接入](../modules/integrations/README.md) 和 [更新器规格](../reference/product-specs/updater.md)。
 
 ## D-040 · 新增「直读本机 Chrome 落盘登录态」作为 I3 兜底入向（修正一条基于错误事实的红线）
 
@@ -144,6 +150,8 @@
 - **相关**：[test-extensions.mjs](../../scripts/plugins/test-extensions.mjs) · [extensions-contract.test.mjs](../../scripts/quality/__tests__/extensions-contract.test.mjs)
 
 ## D-035 · 运行时与工具链基线：Node 26.8.2 / 最低 24.15.0、pnpm 12.4.2、Rust 1.98.1
+
+> 2026-12-13 更新。开发与主 CI 采用 Node 26.12.1、pnpm 12.29.0、TypeScript 7。最低 Node 24.15.0 和 Rust 1.98.1 保持不变。Node 类型使用 24.x，旧同步 AST API 使用官方 TypeScript 6 兼容包。当前安装与验证方式见[开发流程](../how-to/development-workflow.md)。下列版本为初始决策。
 
 - **日期**：2026-09-14
 - **状态**：采纳

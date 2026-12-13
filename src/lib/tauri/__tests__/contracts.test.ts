@@ -366,7 +366,15 @@ describe("Tauri contracts", () => {
       [
         "NativeAppMarketItem",
         "camel",
-        dtoKeys<NativeAppMarketItem>(["id", "supported", "installed", "conflict"]),
+        dtoKeys<NativeAppMarketItem>([
+          "id",
+          "supported",
+          "installed",
+          "conflict",
+          "installedVersion",
+          "availableVersion",
+          "updateAvailable",
+        ]),
       ],
       [
         "BatchOperationResult",

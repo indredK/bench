@@ -5,7 +5,7 @@
 > **架构边界与工作流**（含作者侧流程）：[extension-workflow.md](../../explanation/extension-workflow.md)
 > **插件中心功能规格**：[product-specs/extension-center.md](../../reference/product-specs/extension-center.md) ｜ **未完成项**：[planned/extension-center.md](../../roadmap/planned/extension-center.md)
 > **方向性决策**：[DECISIONS.md](../../explanation/decisions.md)（D-023 / D-024）
-> **最后更新**：2026-10-29（补齐私有 Swift 原生应用入口与逐插件 ACL）。
+> **最后更新**：2026-12-13（原生应用版本核验归跨端接入，见 D-043、D-044）。
 
 ## 成本原则（贯穿全部阶段）
 
@@ -272,7 +272,7 @@ pnpm run test:critical       # ✓ 145 passed
 
 ## 私有 Swift 原生应用
 
-- [ ] 在插件中心市场新增「全部 / 插件 / 原生应用」类型筛选；原生应用目录不依赖 extension registry，registry 离线时仍显示两张自用 App 卡片。
+- [x] D-043 将原生应用移至跨端接入，列表独立于插件 registry。手动版本核验仅允许宿主调用，私有产物验收见[跨端接入路线图](../integrations/roadmap.md)。
 - [ ] 「本地工具箱」与「ABB 开发工具箱」支持安装、打开、卸载；不把 Swift `.app` 伪装成 extension bundle，也不进入 App Manager 推荐安装目录或普通软件清单。
 - [x] Bench 后端只接受固定原生应用 ID；要求当前 `main` SHA 与成功的 macOS CI push 或手动 `workflow_dispatch` run SHA 一致，再下载该 run 对应的预编译 Artifact。
 - [x] Bench 校验 Artifact run / branch / SHA / expiry / GitHub SHA-256 digest、固定 Bundle ID、ad-hoc 签名和处理器兼容性；失败关闭，不移除 quarantine，不自动批准 Gatekeeper。
@@ -280,7 +280,7 @@ pnpm run test:critical       # ✓ 145 passed
 - [ ] 原生应用安装命令仅允许宿主窗口调用，不加入 extension ACL；固定安装在 `~/Applications/Bench Apps/`，卸载时校验 Bundle ID 并移入废纸篓。
 - [x] 私有源码仓库已创建并推送两款 Swift 应用、构建脚本与公证发布脚本。
 - [x] 私有仓库 `verify.yml` 已运行；安装器只接受与最新成功 run 完全一致的当前 `main` SHA。
-- [ ] 在本机从插件中心市场安装两款应用并做首次启动、辅助功能权限和服务功能回归验收。
+- [ ] 在隔离环境从跨端接入安装两款应用并做首次启动、辅助功能权限和服务功能回归验收。
 - [ ] 若未来公开分发给没有私有仓库权限的用户，再评估 Developer ID 与 notarization；个人本机私有 CI 安装不依赖付费开发者账号。
 
 ---

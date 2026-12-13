@@ -4,7 +4,7 @@
 >
 > 以 macOS 为主的桌面工作台，重点解决应用启动（插件）、隔离账号管理和系统设置三个高频场景。
 
-Bench 基于 Tauri v2、React 和 Rust。版本号由 release-please 自动维护，以 [GitHub Releases](https://github.com/indredK/bench/releases) 与 `package.json` 为准；当前正在进行 2.0 发布前收口，已经实现但尚未完成目标平台真机验收的能力会明确标记为待验证，不以“可以编译”代替跨平台支持。产品定位与功能闭环的完整分析见[功能定位与功能闭环](./docs/explanation/functional-positioning.md)。
+Bench 基于 Tauri v2、React 和 Rust。版本号由 release-please 自动维护，以 [GitHub Releases](https://github.com/indredK/bench/releases) 与 `package.json` 为准；当前按 [v1.x 产品路线](./docs/roadmap/DIRECTION.md) 推进日常可用性，已经实现但尚未完成目标平台真机验收的能力会明确标记为待验证，不以“可以编译”代替跨平台支持。产品定位与功能闭环的完整分析见[功能定位与功能闭环](./docs/explanation/functional-positioning.md)。
 
 ## 核心能力 / Core Workflows
 
@@ -78,7 +78,7 @@ System Settings 是面向 macOS 14+ 的受控设置中心，不尝试复制整�
 | Clean Space / Hardware     |       支持       |   不适用   | 2.0 维持 macOS-only                                    |
 | Terminology                |       支持       |    支持    | 纯前端与本地持久化                                     |
 
-2.0 正式目标是 macOS 14+（Apple Silicon/Intel）和 Windows 11 x64；Linux 不受支持，也不进入 CI/CD、构建或发布流程。剩余步骤与停止条件见[2.0 最终路线图](./docs/roadmap/ROADMAP.md)。
+当前优先支持 macOS。Windows 发布与真机验收仍待完成，Linux 暂不支持。当前任务见[产品路线](./docs/roadmap/DIRECTION.md)，旧版 [2.0 路线图](./docs/roadmap/ROADMAP.md) 保留作候选清单。
 
 ## 安装说明 / Installation
 
@@ -94,9 +94,9 @@ System Settings 是面向 macOS 14+ 的受控设置中心，不尝试复制整�
 
 ### 环境
 
-- Node.js `>=24`
-- pnpm `11.8.0`（以 `package.json#packageManager` 为准）
-- Rust stable
+- Node.js `>=24.15.0`（主 CI 与开发环境采用 `.node-version`）
+- pnpm `12.29.0`（以 `package.json#packageManager` 为准）
+- Rust `1.98.1`
 - macOS：Xcode Command Line Tools
 - Windows：Visual C++ Build Tools 与 WebView2 Runtime
 
@@ -120,7 +120,7 @@ Git hooks 会在安装依赖时配置；也可以显式运行 `pnpm run hooks:in
 ## 技术栈 / Stack
 
 - Tauri v2、Rust 2021
-- React 19、TypeScript 6、Vite 8
+- React 19、TypeScript 7、Vite 8
 - Tailwind CSS 4、shadcn/ui、Lucide
 - Zustand、Wouter、i18next
 - Vitest、Testing Library

@@ -6,7 +6,7 @@ export interface LocalizedError {
 }
 
 export function localizeError(
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: (key: string, options: Record<string, unknown>) => string,
   error: LocalizedError | null | undefined,
 ): string {
   if (!error) return ""

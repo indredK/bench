@@ -34,12 +34,15 @@ import {
   percentOf,
 } from "@/features/updater/services/download-progress"
 
-const MAX_RELEASE_NOTES_LENGTH = 20_000
+import { selectReleaseNotes } from "@/features/updater/services/release-notes"
 
-function formatDate(value: string) {
+function formatDate(value: string, language: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleDateString()
+  return date.toLocaleDateString(
+    language,
+    /^\d{4}-\d{2}-\d{2}$/.test(value) ? { timeZone: "UTC" } : undefined,
+  )
 }
 
 type ReleaseNotesBlock =
@@ -157,7 +160,13 @@ function parseReleaseNotes(body: string): ReleaseNotesBlock[] {
   return blocks
 }
 
-function renderReleaseNotes(body: string) {
+function renderReleaseNotes(body: string, t: (key: string) => string) {
+  const titles = new Map([
+    ["Features", t("updater.notesFeatures")],
+    ["Bug Fixes", t("updater.notesFixes")],
+    ["Performance Improvements", t("updater.notesPerformance")],
+    ["BREAKING CHANGES", t("updater.notesBreaking")],
+  ])
   const blocks = parseReleaseNotes(body)
 
   if (blocks.length === 0) {
@@ -175,7 +184,7 @@ function renderReleaseNotes(body: string) {
 
       return (
         <h5 key={`heading-${index}`} className={headingClassName}>
-          {renderInlineMarkdown(block.content)}
+          {renderInlineMarkdown(titles.get(block.content) ?? block.content)}
         </h5>
       )
     }
@@ -319,12 +328,20 @@ export function UpdateDialog({
   closeDialog,
   dismissDialog,
 }: UpdateDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const language = i18n?.resolvedLanguage ?? i18n?.language ?? "en"
   const [showErrorDetails, setShowErrorDetails] = useState(false)
 
   const latestVersion = updateInfo?.version ?? null
   const publishedAt = updateInfo?.date ?? null
-  const releaseNotes = updateInfo?.body?.trim().slice(0, MAX_RELEASE_NOTES_LENGTH) || ""
+  const releaseNotes = useMemo(
+    () => selectReleaseNotes(updateInfo?.body, language),
+    [updateInfo?.body, language],
+  )
+  const renderedNotes = useMemo(
+    () => renderReleaseNotes(releaseNotes.text, t),
+    [releaseNotes.text, t],
+  )
   const progressPercent = percentOf(downloadedBytes, totalBytes)
   const speedLabel = formatSpeed(speedBytesPerSec)
   const etaLabel = formatEta(etaSeconds(downloadedBytes, totalBytes, speedBytesPerSec))
@@ -413,15 +430,15 @@ export function UpdateDialog({
     }
 
     if (publishedAt) {
-      parts.push(`${t("updater.publishedAt")} ${formatDate(publishedAt)}.`)
+      parts.push(`${t("updater.publishedAt")} ${formatDate(publishedAt, language)}.`)
     }
 
     if (lastCheckedAt > 0) {
-      parts.push(`${t("updater.lastChecked")} ${new Date(lastCheckedAt).toLocaleString()}.`)
+      parts.push(`${t("updater.lastChecked")} ${new Date(lastCheckedAt).toLocaleString(language)}.`)
     }
 
     return parts.join(" ")
-  }, [currentVersion, latestVersion, publishedAt, lastCheckedAt, t])
+  }, [currentVersion, latestVersion, publishedAt, lastCheckedAt, language, t])
 
   useEffect(() => {
     setShowErrorDetails(false)
@@ -474,7 +491,7 @@ export function UpdateDialog({
                 <div className="flex items-start justify-between gap-3">
                   <span className="text-muted-foreground">{t("updater.publishedAt")}</span>
                   <span className="min-w-0 text-right [overflow-wrap:anywhere]">
-                    {formatDate(publishedAt)}
+                    {formatDate(publishedAt, language)}
                   </span>
                 </div>
               )}
@@ -482,7 +499,7 @@ export function UpdateDialog({
                 <div className="flex items-start justify-between gap-3">
                   <span className="text-muted-foreground">{t("updater.lastChecked")}</span>
                   <span className="min-w-0 text-right [overflow-wrap:anywhere]">
-                    {new Date(lastCheckedAt).toLocaleString()}
+                    {new Date(lastCheckedAt).toLocaleString(language)}
                   </span>
                 </div>
               )}
@@ -575,12 +592,26 @@ export function UpdateDialog({
               </div>
             )}
 
-            {releaseNotes && (
+            {releaseNotes.text && (
               <div className="min-w-0 space-y-2">
                 <h4 className="text-sm font-medium">{t("updater.releaseNotes")}</h4>
                 <div className="bg-muted/30 min-w-0 rounded-lg border p-3 text-sm">
                   <div className="[&_a]:text-foreground min-w-0 space-y-4">
-                    {renderReleaseNotes(releaseNotes)}
+                    {releaseNotes.fallback && (
+                      <p className="text-muted-foreground text-xs">
+                        {t("updater.notesFallback", {
+                          language:
+                            releaseNotes.fallback === "zh" ? t("language.zh") : t("language.en"),
+                        })}
+                      </p>
+                    )}
+                    {renderedNotes}
+                    {releaseNotes.truncated && (
+                      <Button size="sm" variant="link" onClick={openReleasesPage}>
+                        {t("updater.notesFull")}
+                        <ExternalLink />
+                      </Button>
+                    )}
                   </div>
                 </div>
               </div>

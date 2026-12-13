@@ -77,6 +77,9 @@ export interface NativeAppMarketItem {
   supported: boolean
   installed: boolean
   conflict: boolean
+  installedVersion: string | null
+  availableVersion: string | null
+  updateAvailable: boolean | null
 }
 
 /** 插件诊断（Rust `ext_diagnostics` 返回；JSONL 尾部行）。 */

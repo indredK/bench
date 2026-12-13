@@ -238,7 +238,7 @@ pub fn open_login_window<R: Runtime>(
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        builder = builder.data_store_identifier(account_data_store_identifier(account_id));
+        builder = builder.profile_identifier(account_data_store_identifier(account_id));
     }
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     {

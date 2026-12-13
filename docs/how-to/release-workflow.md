@@ -38,6 +38,26 @@ cd src-tauri && cargo fmt --all -- --check && cargo clippy -- -D warnings && car
 3. 发布后在 GitHub Releases 页确认：包齐全、`latest.json` 版本正确；再用旧版本的 Bench 跑一次「检查更新 → 下载 → 重启」验收（见 DIRECTION.md Next-1）。
 4. 发布说明只写已实现且已验证的用户变化；未验证平台不得写成完整支持。
 
+### 双语发布说明
+
+在传给 `latest.json.notes` 的正文中使用二级标题分隔语言。共享前言置顶，语言内的小标题使用三级或更深。示例仅演示格式。
+
+```markdown
+## 中文
+
+### 新功能
+
+- 在账号详情中切换账号和站点信息。
+
+## English
+
+### Features
+
+- Switch between account and station details.
+```
+
+支持 `中文`、`简体中文`、`zh`、`zh-CN`、`zh-Hans` 和 `English`、`en`、`en-US`、`en-GB`。其他二级标题开启共享段落。正文由发布者提供，两种语言分别核对版本与平台范围。
+
 ## 6. 子仓库（`kindred-plugin-market` 组织）
 
 | 仓库                       | 角色                                                   | 发布方式                                                |

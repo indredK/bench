@@ -141,7 +141,7 @@ pub(super) fn calculate_dir_size(
             if let Ok(metadata) = entry.metadata() {
                 #[cfg(unix)]
                 {
-                    use std::os::unix::fs::MetadataExt;
+                    use walkdir::os::unix::MetadataExt;
                     if metadata.nlink() > 1 {
                         let key = (metadata.dev(), metadata.ino());
                         if !seen_inodes.insert(key) {
@@ -230,7 +230,7 @@ pub(super) fn get_dir_size_fast(
             if metadata.is_file() {
                 #[cfg(unix)]
                 {
-                    use std::os::unix::fs::MetadataExt;
+                    use walkdir::os::unix::MetadataExt;
                     if metadata.nlink() > 1 {
                         let key = (metadata.dev(), metadata.ino());
                         if !seen_inodes.insert(key) {

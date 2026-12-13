@@ -1000,6 +1000,9 @@ export const TAURI_COMMAND_CONTRACTS = {
   native_app_market_list: defineTauriCommand<undefined, NativeAppMarketItem[]>()(
     "native_app_market_list",
   ),
+  native_app_check_versions: defineTauriCommand<undefined, NativeAppMarketItem[]>()(
+    "native_app_check_versions",
+  ),
   native_app_install: defineTauriCommand<{ appId: string }, OperationResult>()(
     "native_app_install",
   ),
@@ -1402,6 +1405,7 @@ export const TAURI_COMMANDS = {
   },
   nativeApps: {
     marketList: commandName("native_app_market_list"),
+    checkVersions: commandName("native_app_check_versions"),
     install: commandName("native_app_install"),
     uninstall: commandName("native_app_uninstall"),
     open: commandName("native_app_open"),
@@ -1787,6 +1791,7 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_market_commit: ["extensionId", "version"],
   ext_diagnostics: [],
   native_app_market_list: [],
+  native_app_check_versions: [],
   native_app_install: ["appId"],
   native_app_uninstall: ["appId"],
   native_app_open: ["appId"],

@@ -61,11 +61,8 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.4.2
-          # standalone：直接下载 @pnpm/exe@12.4.2 单二进制。非 standalone 在 Windows
-          # 经 npm self-installer 落地 11.7.0 再被 packageManager 自切 12.4.2，
-          # CMD shim 指向不存在的 global/v11 路径，`pnpm store path`（setup-node
-          # cache）即断链（run 575 实测）。
+          version: 12.29.0
+          # 使用与 packageManager 同版的单二进制，避免 Windows 自切版本后 CMD shim 断链（run 575）。
           standalone: true
 
       - name: Setup Node.js
@@ -76,7 +73,7 @@ jobs:
 
       # cargo fmt --check 只需 rustfmt 组件，不编译依赖，无需 rust-cache。
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable (branch pinned; bump manually on toolchain update)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (pinned action, compiler version specified below)
         with:
           # Exact toolchain: the only version this workspace is verified against.
           toolchain: 1.98.1
@@ -100,7 +97,7 @@ jobs:
       - name: Check Rust formatting
         run: pnpm run format:be
 
-  # DEP-01：最低支持运行时（24.15.0）的兼容验证。主 CI 固定 26.8.2，
+  # DEP-01：最低支持运行时（24.15.0）的兼容验证。主 CI 使用 .node-version，
   # 这里只证明最低版本线仍可安装并跑通静态门禁 + 前端测试/构建。
   node-compat:
     name: Node 24.15 compatibility
@@ -114,11 +111,8 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.4.2
-          # standalone：直接下载 @pnpm/exe@12.4.2 单二进制。非 standalone 在 Windows
-          # 经 npm self-installer 落地 11.7.0 再被 packageManager 自切 12.4.2，
-          # CMD shim 指向不存在的 global/v11 路径，`pnpm store path`（setup-node
-          # cache）即断链（run 575 实测）。
+          version: 12.29.0
+          # 使用与 packageManager 同版的单二进制，避免 Windows 自切版本后 CMD shim 断链（run 575）。
           standalone: true
 
       - name: Setup Node.js
@@ -152,11 +146,8 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.4.2
-          # standalone：直接下载 @pnpm/exe@12.4.2 单二进制。非 standalone 在 Windows
-          # 经 npm self-installer 落地 11.7.0 再被 packageManager 自切 12.4.2，
-          # CMD shim 指向不存在的 global/v11 路径，`pnpm store path`（setup-node
-          # cache）即断链（run 575 实测）。
+          version: 12.29.0
+          # 使用与 packageManager 同版的单二进制，避免 Windows 自切版本后 CMD shim 断链（run 575）。
           standalone: true
 
       - name: Setup Node.js
@@ -208,11 +199,8 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.4.2
-          # standalone：直接下载 @pnpm/exe@12.4.2 单二进制。非 standalone 在 Windows
-          # 经 npm self-installer 落地 11.7.0 再被 packageManager 自切 12.4.2，
-          # CMD shim 指向不存在的 global/v11 路径，`pnpm store path`（setup-node
-          # cache）即断链（run 575 实测）。
+          version: 12.29.0
+          # 使用与 packageManager 同版的单二进制，避免 Windows 自切版本后 CMD shim 断链（run 575）。
           standalone: true
 
       - name: Setup Node.js
@@ -222,7 +210,7 @@ jobs:
           cache: pnpm
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable (branch pinned; bump manually on toolchain update)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (pinned action, compiler version specified below)
         with:
           # Exact toolchain: the only version this workspace is verified against.
           toolchain: 1.98.1
@@ -230,12 +218,12 @@ jobs:
       # D-027：测试运行器 cargo-nextest（进程级并行 + retries 治 flaky），
       # 与本地 `pnpm run test:be` 同源（src-tauri/.config/nextest.toml）。
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          tool: cargo-nextest@0.9.144
+          tool: cargo-nextest@0.9.152
 
       - name: Cache Rust build outputs
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # D-021: target dir is relocated to <repo>/../tauri-app-target
           # (resolved relative to src-tauri/), so point the cache there
@@ -267,8 +255,7 @@ jobs:
       - name: Run Rust tests
         run: pnpm run test:be
 
-      # 先清掉占位文件：build:bench-host 的 up-to-date 检查只比 mtime，
-      # 占位文件比 bench-host 源码新时会误跳过真实 release 构建。
+      # 移除 CI 占位文件，验证真实 sidecar 的全新构建与落位。
       - name: Remove sidecar stub before build smoke test
         run: node scripts/ci/stub-sidecar.mjs --clean
 
@@ -307,11 +294,8 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.4.2
-          # standalone：直接下载 @pnpm/exe@12.4.2 单二进制。非 standalone 在 Windows
-          # 经 npm self-installer 落地 11.7.0 再被 packageManager 自切 12.4.2，
-          # CMD shim 指向不存在的 global/v11 路径，`pnpm store path`（setup-node
-          # cache）即断链（run 575 实测）。
+          version: 12.29.0
+          # 使用与 packageManager 同版的单二进制，避免 Windows 自切版本后 CMD shim 断链（run 575）。
           standalone: true
 
       - name: Setup Node.js
@@ -321,7 +305,7 @@ jobs:
           cache: pnpm
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable (branch pinned; bump manually on toolchain update)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (pinned action, compiler version specified below)
         with:
           # T24：toolchain 必须精确指定。省略时 action 只把 target 装到浮动的
           # `stable-<host>` 上，而 cargo 走 rust-toolchain.toml 的 1.98.1，两者是
@@ -341,7 +325,7 @@ jobs:
           rustup target list --installed | grep -Fx "$RELEASE_TARGET"
 
       - name: Cache Rust build outputs
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # D-021: target dir is relocated to <repo>/../tauri-app-target
           # (resolved relative to src-tauri/), so point the cache there
@@ -489,7 +473,7 @@ jobs:
       # is re-introduced.
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bundle-${{ matrix.target }}
           path: artifacts/
@@ -576,13 +560,13 @@ jobs:
           node-version-file: .node-version
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable (branch pinned; bump manually on toolchain update)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (pinned action, compiler version specified below)
         with:
           # Exact toolchain: the only version this workspace is verified against.
           toolchain: 1.98.1
 
       - name: Cache Rust build outputs
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # D-021: target dir is relocated to <repo>/../tauri-app-target
           # (resolved relative to src-tauri/), so point the cache there
@@ -721,7 +705,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.4.2
+          version: 12.29.0
           standalone: true
 
       - name: Setup Node.js

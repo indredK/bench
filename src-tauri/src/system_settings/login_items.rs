@@ -92,8 +92,8 @@ async fn remove_login_item_by_path(path: String) -> AppResult<()> {
 #[tauri::command]
 pub async fn get_launch_agents() -> AppResult<Vec<super::types::LaunchService>> {
     tauri::async_runtime::spawn_blocking(|| {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let dir = std::path::PathBuf::from(&home).join("Library/LaunchAgents");
+        let home = dirs::home_dir().ok_or_else(|| AppError::io("Home directory unavailable"))?;
+        let dir = home.join("Library/LaunchAgents");
         read_launch_services(&dir)
     })
     .await
@@ -389,42 +389,81 @@ pub fn was_launched_at_login(state: tauri::State<LaunchedAtLoginState>) -> AppRe
     Ok(state.0.load(Ordering::SeqCst))
 }
 
-fn read_launch_services(dir: &std::path::PathBuf) -> AppResult<Vec<super::types::LaunchService>> {
+// A directory entry is not evidence that launchd has loaded or enabled it.
+fn read_launch_services(dir: &std::path::Path) -> AppResult<Vec<super::types::LaunchService>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(AppError::io(format!("read_dir {dir:?}: {e}"))),
+    };
     let mut services = Vec::new();
-    if !dir.exists() {
-        return Ok(services);
-    }
-    let entries =
-        std::fs::read_dir(dir).map_err(|e| AppError::io(format!("read_dir {dir:?}: {e}")))?;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(|e| AppError::io(format!("read_dir entry: {e}")))?;
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("plist") {
-            let name = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("unknown")
-                .to_string();
-            let output = std::process::Command::new("defaults")
-                .args(["read", &path.to_string_lossy(), "Label"])
-                .output();
-            let label = output
-                .ok()
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .map(|s| s.trim().to_string())
-                .unwrap_or_else(|| name.clone());
-            services.push(super::types::LaunchService {
-                name: label,
-                path: path.to_string_lossy().to_string(),
-                enabled: true,
-            });
+        if path.extension() != Some(std::ffi::OsStr::new("plist")) {
+            continue;
         }
+        let fallback = path.file_stem().unwrap_or_default().to_string_lossy();
+        let label = launch_label(&path).unwrap_or_else(|| fallback.into_owned());
+        services.push(super::types::LaunchService {
+            name: label,
+            path: path.to_string_lossy().into_owned(),
+            enabled: None,
+        });
     }
+    services.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.path.cmp(&b.path)));
     Ok(services)
+}
+
+// Avoid a process per entry and never parse unbounded or non-regular files.
+fn launch_label(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    const MAX_PLIST_BYTES: u64 = 1024 * 1024;
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_PLIST_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_PLIST_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_PLIST_BYTES {
+        return None;
+    }
+    launch_label_from_bytes(&bytes)
+}
+
+fn launch_label_from_bytes(bytes: &[u8]) -> Option<String> {
+    let value = plist::Value::from_reader(std::io::Cursor::new(bytes)).ok()?;
+    let label = value.as_dictionary()?.get("Label")?.as_string()?.trim();
+    (!label.is_empty()).then(|| label.to_owned())
 }
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_labels_accept_binary_and_xml_without_invoking_defaults() {
+        let xml = launch_agent_plist_content("/Applications/Bench.app/Contents/MacOS/bench");
+        assert_eq!(
+            launch_label_from_bytes(xml.as_bytes()).as_deref(),
+            Some(APP_BUNDLE_ID)
+        );
+        let mut plist = plist::Dictionary::new();
+        plist.insert("Label".into(), "  org.example.agent  ".into());
+        let mut binary = Vec::new();
+        plist::Value::Dictionary(plist)
+            .to_writer_binary(&mut binary)
+            .unwrap();
+        assert_eq!(
+            launch_label_from_bytes(&binary).as_deref(),
+            Some("org.example.agent")
+        );
+        assert_eq!(launch_label_from_bytes(b"invalid"), None);
+    }
 
     #[test]
     fn detect_launched_at_login_only_matches_hidden_arg() {

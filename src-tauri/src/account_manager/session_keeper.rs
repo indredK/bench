@@ -311,7 +311,7 @@ async fn silent_refresh_leader<R: Runtime>(
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             builder =
-                builder.data_store_identifier(webview::account_data_store_identifier(account_id));
+                builder.profile_identifier(webview::account_data_store_identifier(account_id));
         }
         if let Some(url) = proxy_url.as_deref() {
             #[cfg(target_os = "macos")]

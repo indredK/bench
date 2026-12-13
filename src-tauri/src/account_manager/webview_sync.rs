@@ -207,7 +207,7 @@ async fn build_sync_window<R: Runtime>(
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             builder =
-                builder.data_store_identifier(webview::account_data_store_identifier(account_id));
+                builder.profile_identifier(webview::account_data_store_identifier(account_id));
         }
         #[cfg(target_os = "macos")]
         if let Some(url) = context.proxy_url.as_deref() {

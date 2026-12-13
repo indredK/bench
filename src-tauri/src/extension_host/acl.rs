@@ -349,6 +349,7 @@ mod tests {
     fn private_native_app_market_commands_are_host_only() {
         for command in [
             "native_app_market_list",
+            "native_app_check_versions",
             "native_app_install",
             "native_app_uninstall",
             "native_app_open",

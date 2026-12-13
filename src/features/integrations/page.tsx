@@ -30,7 +30,7 @@ export default function IntegrationsPage() {
           <Button
             variant="outline"
             size="sm"
-            disabled={refreshing}
+            disabled={refreshing || !!nativeApps.busy}
             onClick={() => {
               void bridge.refresh()
               void nativeApps.refresh()
@@ -71,14 +71,7 @@ export default function IntegrationsPage() {
               onToggle={bridge.toggleClient}
               onWrite={() => void bridge.writeMcp()}
             />
-            <NativeAppsSection
-              apps={nativeApps.apps}
-              loading={nativeApps.loading}
-              error={nativeApps.error}
-              busyIds={nativeApps.busyIds}
-              refresh={() => void nativeApps.refresh()}
-              runAction={(appId, action) => nativeApps.runAction(appId, action)}
-            />
+            <NativeAppsSection {...nativeApps} />
           </div>
         </div>
       </PageBody>

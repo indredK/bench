@@ -8,7 +8,7 @@
 // and the CI matrix; scripts/quality/__tests__/node-contract.test.mjs asserts it.
 export const MIN_NODE = { major: 24, minor: 15, patch: 0 }
 export const MIN_NODE_SPEC = ">=24.15.0"
-export const TARGET_NODE = "26.8.2"
+export const TARGET_NODE = "26.12.1"
 export const NODE_UNSUPPORTED = "NODE_VERSION_UNSUPPORTED"
 
 export function parseNodeVersion(version) {

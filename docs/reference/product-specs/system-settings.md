@@ -130,9 +130,11 @@
 
 ### 启动服务（只读列表）
 
-- **LaunchAgents**：`~/Library/LaunchAgents` 等用户级启动代理列表（名称 + 文件）。
-- **LaunchDaemons**：`/Library/LaunchDaemons` 等系统级守护列表（只读，不改动）。
-- 均含加载/错误/空态。
+- **LaunchAgents** 读取 `~/Library/LaunchAgents`，按名称与路径排序。
+- **LaunchDaemons** 读取 `/Library/LaunchDaemons`。两个目录均只读。
+- 每组首次查看时单独加载，当前高级页内切换复用结果。刷新或重试仅影响当前组，快速切换时各组响应互不覆盖。
+- 页面搜索可直达对应组。列表按名称或路径过滤，按可用高度分页，切换组或修改筛选时回到第一页。左右方向键切换分组。
+- 单个普通 plist 文件最多读取 1 MiB，解析 XML 或二进制 Label 失败时显示文件名。目录不存在显示空态，读取失败允许重试。目录清单无法确定 launchd 实际状态，`enabled` 返回 null。
 
 ## 7. 快捷键
 

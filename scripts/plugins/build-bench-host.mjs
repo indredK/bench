@@ -13,11 +13,11 @@
  *   node scripts/plugins/build-bench-host.mjs [--target x86_64-apple-darwin] [--force]
  * 无 --target 时构建 host 目标（tauri dev / beforeBuildCommand 默认路径）。
  *
- * 零三方依赖（Node built-ins only，对齐项目约定）。带 up-to-date 检查：
- * 产物比 bench-host 全部源文件新时跳过 cargo build。
+ * 增量构建交给 Cargo 判断，包括工作区清单、锁文件、构建参数和源码变化。
+ * 产物字节相同时保留目标文件和时间戳。
  */
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, copyFileSync, statSync, readdirSync } from "node:fs"
+import { existsSync, mkdirSync, copyFileSync, readFileSync, statSync } from "node:fs"
 import { join, dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { platform, arch } from "node:os"
@@ -25,17 +25,6 @@ import { platform, arch } from "node:os"
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const srcTauri = join(repoRoot, "src-tauri")
 const binariesDir = join(srcTauri, "binaries")
-const hostSrcDir = join(srcTauri, "crates/bench-host/src")
-const capSrcDir = join(srcTauri, "crates/bench-capabilities/src")
-
-function newestMtime(dir) {
-  let newest = 0
-  for (const name of readdirSync(dir)) {
-    const m = statSync(join(dir, name)).mtimeMs
-    if (m > newest) newest = m
-  }
-  return newest
-}
 
 /** host triple（tauri.conf 侧与 `rustc --print host-tuple` 约定一致）。 */
 function hostTriple() {
@@ -72,24 +61,12 @@ const triple = target ?? hostTriple()
 const ext = triple.includes("windows") ? ".exe" : ""
 const dest = join(binariesDir, `bench-host-${triple}${ext}`)
 
-// —— up-to-date 检查 ——
-const sourcesNewest = Math.max(newestMtime(hostSrcDir), newestMtime(capSrcDir))
-const destExists = existsSync(dest)
-
-if (destExists && !force) {
-  const cargoTomlMtime = statSync(join(srcTauri, "crates/bench-host/Cargo.toml")).mtimeMs
-  if (statSync(dest).mtimeMs >= Math.max(sourcesNewest, cargoTomlMtime)) {
-    console.log(`[bench-host] up-to-date: ${dest}`)
-    process.exit(0)
-  }
-}
-
 // —— cargo build --release ——
 mkdirSync(binariesDir, { recursive: true })
 console.log(
   `[bench-host] cargo build --release -p bench-host${target ? ` --target ${target}` : ""}`,
 )
-const buildArgs = ["build", "--release", "-p", "bench-host"]
+const buildArgs = ["build", "--locked", "--release", "-p", "bench-host"]
 if (target) buildArgs.push("--target", target)
 execFileSync(resolveCargo(), buildArgs, {
   cwd: srcTauri,
@@ -99,7 +76,7 @@ execFileSync(resolveCargo(), buildArgs, {
 // 产物定位：target-dir 可能被 .cargo/config.toml 重定向（D-021），从 cargo
 // metadata 权威解析；交叉编译产物在 <target-dir>/<triple>/release/ 下。
 const meta = JSON.parse(
-  execFileSync(resolveCargo(), ["metadata", "--format-version", "1", "--no-deps"], {
+  execFileSync(resolveCargo(), ["metadata", "--locked", "--format-version", "1", "--no-deps"], {
     cwd: srcTauri,
     encoding: "utf8",
   }),
@@ -111,5 +88,15 @@ const built = join(
   `bench-host${ext}`,
 )
 if (!existsSync(built)) throw new Error(`构建产物不存在: ${built}`)
+if (
+  !force &&
+  existsSync(dest) &&
+  statSync(dest).size === statSync(built).size &&
+  (platform() === "win32" || (statSync(dest).mode & 0o100) !== 0) &&
+  readFileSync(built).equals(readFileSync(dest))
+) {
+  console.log(`[bench-host] up-to-date: ${dest}`)
+  process.exit(0)
+}
 copyFileSync(built, dest)
 console.log(`[bench-host] sidecar ready: ${dest}`)

@@ -108,8 +108,11 @@ export function AppAuthorizeSection() {
 
   return (
     <>
-      <SettingGroup title={t("systemSettings.advanced.appAuthorize.title")}>
-        <p className="text-muted-foreground pb-2 text-xs">
+      <SettingGroup
+        title={t("systemSettings.advanced.appAuthorize.title")}
+        contentClassName="flex items-center justify-between gap-4"
+      >
+        <p className="text-muted-foreground text-xs leading-relaxed">
           {t("systemSettings.advanced.appAuthorize.description")}
         </p>
         <Button variant="outline" size="sm" disabled={running} onClick={() => void handlePickApp()}>
