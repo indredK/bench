@@ -3,6 +3,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { useSoftwareMonitorSettings } from "@/shared/app-inventory/useSoftwareMonitor"
 import { useTheme } from "next-themes"
 import { toast } from "sonner"
 import {
@@ -86,6 +87,7 @@ export function SettingsDialog({
   autoCheckEnabled = true,
   onAutoCheckEnabledChange,
 }: SettingsDialogProps) {
+  const monitorEnabled = useSoftwareMonitorSettings((s) => s.enabled)
   const { t } = useTranslation()
   const openerRef = useRef<HTMLElement | null>(null)
   const { theme, setTheme } = useTheme()
@@ -340,6 +342,19 @@ export function SettingsDialog({
 
                   <div className="border-border border-t" />
 
+                  <div className="flex items-center justify-between py-1">
+                    <div className="min-w-0 pr-3">
+                      <div className="text-sm font-medium">{t("updater.softwareMonitor")}</div>
+                      <div className="text-muted-foreground text-xs">
+                        {t("updater.softwareHint")}
+                      </div>
+                    </div>
+                    <Switch
+                      aria-label={t("updater.softwareMonitor")}
+                      checked={monitorEnabled}
+                      onCheckedChange={useSoftwareMonitorSettings.getState().toggle}
+                    />
+                  </div>
                   {/* Close behavior */}
                   <div className="flex items-center justify-between gap-3">
                     <div className="text-sm font-medium">{t("closeBehavior.title")}</div>

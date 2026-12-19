@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { useExtensionCenterController } from "@/features/extension-center/hooks/useExtensionCenterController"
 import { useMarketController } from "@/features/extension-center/hooks/useMarketController"
 import { selectMetadata, useResolvedLocale } from "@/features/extension-center/lib/metadata"
-import { findAvailableUpdates } from "@/features/extension-center/lib/versions"
+import { findAvailableUpdates, marketAction } from "@/features/extension-center/lib/versions"
 import { DiagnosticsPanel } from "@/features/extension-center/components/DiagnosticsPanel"
 import { InstallConfirmDialog } from "@/features/extension-center/components/InstallConfirmDialog"
 import { InstalledPanel } from "@/features/extension-center/components/InstalledPanel"
@@ -46,22 +46,29 @@ export default function ExtensionCenterPage() {
     void refreshMarket()
   }, [refreshMarket])
 
-  const updates = useMemo(() => findAvailableUpdates(marketListing), [marketListing])
-  const updateCount = Object.keys(updates).filter((id) =>
-    items.some((item) => item.id === id),
-  ).length
   const installedVersions = useMemo(
     () => Object.fromEntries(items.map((item) => [item.id, item.version])),
     [items],
   )
 
-  const refreshing = tab === "market" ? marketLoading : loading
+  const updates = useMemo(
+    () => findAvailableUpdates(marketListing, installedVersions),
+    [marketListing, installedVersions],
+  )
+  const repairs = new Set(
+    marketListing?.extensions
+      .filter(
+        (entry) =>
+          marketAction(entry, installedVersions[entry.id]) === "reinstall" &&
+          !marketListing.revokedHits.some((hit) => hit.id === entry.id),
+      )
+      .map((entry) => entry.id),
+  )
+  const updateCount = Object.keys(updates).length
+  const refreshing = marketLoading || loading
   const handleRefresh = () => {
-    if (tab === "market") void refreshMarket()
-    else {
-      void refresh()
-      void refreshMarket()
-    }
+    void refresh()
+    void refreshMarket()
   }
 
   return (
@@ -83,7 +90,12 @@ export default function ExtensionCenterPage() {
         }
         actions={
           tab === "diagnostics" ? null : (
-            <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleRefresh}
+              disabled={refreshing || busyIds.length > 0}
+            >
               {refreshing ? (
                 <Loader2 size={14} className="animate-spin" />
               ) : (
@@ -96,6 +108,12 @@ export default function ExtensionCenterPage() {
       />
 
       <PageBody>
+        {busyIds.some((id) => id.includes("@")) && (
+          <p role="status" className="text-muted-foreground mb-2 flex items-center gap-2 text-xs">
+            <Loader2 size={14} className="animate-spin" />
+            {t("extensionCenter.market.preparing")} · {busyIds.find((id) => id.includes("@"))}
+          </p>
+        )}
         {tab === "installed" && (
           <InstalledPanel
             items={items}
@@ -103,6 +121,8 @@ export default function ExtensionCenterPage() {
             error={error}
             busyIds={busyIds}
             updates={updates}
+            repairs={repairs}
+            onBrowse={() => setTab("market")}
             updating={(id, version) => busyIds.includes(`${id}@${version}`)}
             onRefresh={() => void refresh()}
             onOpen={(id) => void open(id)}
@@ -118,7 +138,11 @@ export default function ExtensionCenterPage() {
             error={marketError}
             busyIds={busyIds}
             installedVersions={installedVersions}
-            onRefresh={() => void refreshMarket()}
+            installed={items}
+            onOpen={open}
+            onUninstall={setUninstallTarget}
+            blocked={loading || Boolean(error) || busyIds.length > 0 || !!pendingPreview}
+            onRefresh={handleRefresh}
             onInstall={(id, version) => void prepareInstall(id, version)}
           />
         )}
@@ -127,6 +151,7 @@ export default function ExtensionCenterPage() {
 
       <InstallConfirmDialog
         preview={pendingPreview}
+        installedVersion={pendingPreview ? installedVersions[pendingPreview.id] : undefined}
         committing={committing}
         onConfirm={() => void confirmInstall()}
         onCancel={cancelInstall}
@@ -154,7 +179,7 @@ export default function ExtensionCenterPage() {
         cancelLabel={t("extensionCenter.cancel")}
         loading={uninstallTarget !== null && busyIds.includes(uninstallTarget.id)}
         onConfirm={async () => {
-          if (uninstallTarget) await uninstall(uninstallTarget)
+          if (uninstallTarget && !(await uninstall(uninstallTarget))) return
           setUninstallTarget(null)
         }}
       />

@@ -171,9 +171,11 @@ impl AppManagerState {
 
     /// Cache scan result and update timestamp.
     pub fn cache_scan_result(&self, mut result: ScanResult) -> ScanResult {
+        let mut apps = self.apps.lock().unwrap_or_else(|e| e.into_inner());
         let revision = self.inventory_revision.fetch_add(1, Ordering::SeqCst) + 1;
         result.revision = revision;
-        *self.apps.lock().unwrap_or_else(|e| e.into_inner()) = result.apps.clone();
+        *apps = result.apps.clone();
+        drop(apps);
 
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

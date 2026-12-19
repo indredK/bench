@@ -15,6 +15,7 @@ Bench 基于 Tauri v2、React 和 Rust。版本号由 release-please 自动维�
 - **快速启动**：搜索、分类、拖拽排序、用户覆盖和虚拟化应用网格；图标按可见项加载。
 - **跨平台清单**：macOS 识别 `.app`、bundle 与安装来源；Windows 识别传统 EXE/MSI、Registry、Start Apps 和 AUMID。
 - **可靠启动**：前端只提交稳定 `appId`，由 Rust 后端解析 `.app`、EXE 或 AUMID 启动目标，不接受 renderer 传入任意可执行路径。
+- **软件更新提醒** 默认开启，可在设置的通用页关闭。Bench 在 macOS 和 Windows 运行期间每 6 小时检查一次，首次启动延迟 30 秒。检测会联系已安装应用声明的更新源和相应商店，向商店查询时使用应用标识。新版本进入消息中心，系统通知需授权。点击插件的「软件更新」查看版本和说明，确认后才能安装。无法接管时可启动应用自行检查。退出 Bench 后暂停轮询。
 - **应用管理**：检查更新、升级、卸载、批量操作、取消与逐项结果；provider 明确区分 `ok / partial / unsupported / failed`。
 - **安全更新**：破坏性操作要求可验证的 receipt、package ID 或 ProductCode；下载和替换流程包含 HTTPS、签名/哈希、身份、架构、资源上限与恢复检查。
 

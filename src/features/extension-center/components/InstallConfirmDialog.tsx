@@ -18,10 +18,12 @@ import { selectMetadata, useResolvedLocale } from "../lib/metadata"
  */
 export function InstallConfirmDialog({
   preview,
+  installedVersion,
   committing,
   onConfirm,
   onCancel,
 }: {
+  installedVersion?: string
   preview: MarketInstallPreview | null
   committing: boolean
   onConfirm: () => void
@@ -30,10 +32,14 @@ export function InstallConfirmDialog({
   const { t } = useTranslation()
   const locale = useResolvedLocale()
   return (
-    <Dialog open={preview !== null} onOpenChange={(open) => !open && onCancel()}>
+    <Dialog open={preview !== null} onOpenChange={(open) => !open && !committing && onCancel()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("extensionCenter.market.trustTitle")}</DialogTitle>
+          <DialogTitle>
+            {installedVersion && installedVersion === preview?.version
+              ? t("extensionCenter.market.reinstall")
+              : t("extensionCenter.market.trustTitle")}
+          </DialogTitle>
           <DialogDescription>
             {preview
               ? t("extensionCenter.market.trustDescription")
@@ -55,6 +61,11 @@ export function InstallConfirmDialog({
         </DialogHeader>
         {preview && (
           <div className="flex flex-col gap-3 text-sm">
+            {installedVersion && (
+              <p>
+                {installedVersion} → {preview.version} · {t("extensionCenter.market.replaceHint")}
+              </p>
+            )}
             <div>
               <p className="mb-1 text-xs font-medium">
                 {t("extensionCenter.market.requestedPermissions")}

@@ -27,7 +27,10 @@ export function compareVersions(a: string, b: string): number {
 export function latestInstallable(entry: MarketExtensionSummary): MarketVersionSummary | undefined {
   return [...entry.versions]
     .filter((version) => !version.yanked)
-    .sort((a, b) => compareVersions(b.version, a.version))[0]
+    .sort(
+      (a, b) =>
+        Number(b.compatible) - Number(a.compatible) || compareVersions(b.version, a.version),
+    )[0]
 }
 
 /**
@@ -35,14 +38,30 @@ export function latestInstallable(entry: MarketExtensionSummary): MarketVersionS
  * 只收「最新可装版本比本地新、且宿主版本兼容、且未被吊销」的条目，
  * 不满足的不提示更新（点了也装不上，只会制造噪音）。
  */
-export function findAvailableUpdates(listing: MarketListing | null): Record<string, string> {
+export function findAvailableUpdates(
+  listing: MarketListing | null,
+  installed?: Record<string, string>,
+): Record<string, string> {
   if (!listing) return {}
   const revoked = new Set(listing.revokedHits.map((hit) => hit.id))
   const updates: Record<string, string> = {}
   for (const entry of listing.extensions) {
     if (revoked.has(entry.id)) continue
     const latest = latestInstallable(entry)
-    if (latest?.updateAvailable && latest.compatible) updates[entry.id] = latest.version
+    const local = installed?.[entry.id]
+    if (
+      latest?.compatible &&
+      (installed ? local && compareVersions(latest.version, local) > 0 : latest.updateAvailable)
+    )
+      updates[entry.id] = latest.version
   }
   return updates
+}
+
+export function marketAction(entry: MarketExtensionSummary, local?: string) {
+  const latest = latestInstallable(entry)
+  if (!latest?.compatible) return null
+  if (!local) return "install"
+  const diff = compareVersions(latest.version, local)
+  return diff > 0 ? "update" : diff === 0 ? "reinstall" : null
 }

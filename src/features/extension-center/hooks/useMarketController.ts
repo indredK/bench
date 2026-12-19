@@ -54,6 +54,8 @@ export function useMarketController() {
   /** prepare：下载 + 全量校验，成功后弹信任披露。 */
   const prepareInstall = useCallback(
     async (extensionId: string, version: string) => {
+      const state = useExtensionCenterStore.getState()
+      if (state.busyIds.length || state.pendingPreview || state.loading || state.error) return
       const key = `${extensionId}@${version}`
       setBusy(key, true)
       try {
@@ -72,27 +74,38 @@ export function useMarketController() {
   const confirmInstall = useCallback(async () => {
     const preview = useExtensionCenterStore.getState().pendingPreview
     if (!preview || useExtensionCenterStore.getState().committing) return
+    const current = useExtensionCenterStore.getState().items.find((item) => item.id === preview.id)
     setCommitting(true)
+    setBusy(preview.id, true)
     try {
       await commitMarketInstall(preview.id, preview.version)
-      toast.success(t("extensionCenter.market.toastInstalled"))
+      toast.success(
+        !current
+          ? t("extensionCenter.market.toastInstalled")
+          : current.version === preview.version
+            ? t("extensionCenter.market.reinstalled")
+            : t("extensionCenter.market.updated"),
+      )
       setPendingPreview(null)
-      // 安装后刷新两个列表（installed 状态与 market 徽标都会变化）。
-      const [installed, listing] = await Promise.allSettled([
-        listInstalledExtensions(),
-        listMarketExtensions(),
-      ])
-      if (installed.status === "fulfilled") setItems(installed.value)
-      if (listing.status === "fulfilled") setMarketListing(listing.value)
+      try {
+        setItems(await listInstalledExtensions())
+        useExtensionCenterStore.getState().setError(null)
+      } catch (error) {
+        useExtensionCenterStore.getState().setError(parseCommandError(error))
+        toast.error(t("extensionCenter.loadFailed"))
+      }
+      void refreshMarket()
     } catch (rawError) {
+      setPendingPreview(null)
       toast.error(translateError(t, rawError, t("extensionCenter.market.commitFailed")))
     } finally {
+      setBusy(preview.id, false)
       setCommitting(false)
     }
-  }, [setCommitting, setItems, setMarketListing, setPendingPreview, t])
+  }, [setBusy, refreshMarket, setCommitting, setItems, setPendingPreview, t])
 
   const cancelInstall = useCallback(() => {
-    setPendingPreview(null)
+    if (!useExtensionCenterStore.getState().committing) setPendingPreview(null)
   }, [setPendingPreview])
 
   return {

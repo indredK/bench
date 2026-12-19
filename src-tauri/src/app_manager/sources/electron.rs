@@ -139,6 +139,7 @@ pub struct ElectronSource {
 impl ElectronSource {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
+            .https_only(true)
             .timeout(Duration::from_secs(8))
             .user_agent("bench-updater/1.0 (+macOS)")
             .build()

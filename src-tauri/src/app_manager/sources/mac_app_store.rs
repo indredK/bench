@@ -58,11 +58,25 @@ struct LookupResponse {
 #[serde(rename_all = "camelCase")]
 struct LookupItem {
     #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    bundle_id: String,
+    #[serde(default)]
     version: String,
     #[serde(default)]
     track_id: Option<u64>,
     #[serde(default)]
     track_view_url: Option<String>,
+    #[serde(default)]
+    release_notes: Option<String>,
+}
+
+impl LookupItem {
+    fn matches_mac(&self, bundle_id: &str) -> bool {
+        self.kind == "mac-software"
+            && self.bundle_id.eq_ignore_ascii_case(bundle_id)
+            && !self.version.trim().is_empty()
+    }
 }
 
 fn parse_title_value(line: &str) -> String {
@@ -224,6 +238,7 @@ impl MacAppStoreSource {
         Self {
             cache: Arc::new(OnceLock::new()),
             client: reqwest::Client::builder()
+                .https_only(true)
                 .timeout(Duration::from_secs(8))
                 .user_agent("bench-updater/1.0 (+macOS)")
                 .build()
@@ -259,7 +274,7 @@ impl MacAppStoreSource {
             .await
             .map_err(|e| format!("SU_MAS_LOOKUP_HTTP: {e}"))?;
         let results = parse_lookup_response(&body)?;
-        Ok(results.into_iter().next())
+        Ok(results.into_iter().find(|item| item.matches_mac(bundle_id)))
     }
 }
 
@@ -278,13 +293,8 @@ impl UpdaterSource for MacAppStoreSource {
     }
 
     async fn check_for_update(&self, app: &AppInfo) -> Result<Option<UpdateInfo>, String> {
-        let pending = self.pending_snapshot().await?;
-        let pending_match = pending
-            .iter()
-            .any(|update| matches_pending_update(update, app));
-
-        let lookup = self.lookup_store_version(&app.bundle_id).await?;
-        if let Some(store_item) = lookup {
+        let lookup = self.lookup_store_version(&app.bundle_id).await;
+        if let Ok(Some(store_item)) = &lookup {
             let latest_version = store_item.version.trim().to_string();
             if !latest_version.is_empty()
                 && super::sparkle::version_lt(&app.version, &latest_version)
@@ -304,8 +314,8 @@ impl UpdaterSource for MacAppStoreSource {
                     latest_version,
                     download_url: None,
                     adam_id,
-                    release_notes_url: store_item.track_view_url,
-                    release_notes_inline: None,
+                    release_notes_url: store_item.track_view_url.clone(),
+                    release_notes_inline: store_item.release_notes.clone(),
                     size: None,
                     source_meta: Some(serde_json::json!({
                         "provider": "itunes_lookup",
@@ -318,7 +328,16 @@ impl UpdaterSource for MacAppStoreSource {
             }
         }
 
+        // A store lookup can succeed even when the system service is unavailable.
+        if matches!(lookup, Ok(Some(_))) {
+            return Ok(None);
+        }
+        let pending = self.pending_snapshot().await?;
+        let pending_match = pending
+            .iter()
+            .any(|update| matches_pending_update(update, app));
         if !pending_match {
+            lookup?;
             return Ok(None);
         }
 
@@ -407,6 +426,20 @@ mod tests {
         let stdout = "No new software available.\n";
         let names = parse_softwareupdate(stdout);
         assert!(names.is_empty());
+    }
+
+    #[test]
+    fn lookup_requires_desktop_platform_and_identity() {
+        let rows = parse_lookup_response(
+            r#"{"results":[
+            {"kind":"software","bundleId":"test.demo","version":"10"},
+            {"kind":"mac-software","bundleId":"test.demo","version":"2"}
+        ]}"#,
+        )
+        .unwrap();
+        assert!(!rows[0].matches_mac("test.demo"));
+        assert!(!rows[1].matches_mac("test.other"));
+        assert!(rows[1].matches_mac("test.demo"));
     }
 
     #[test]

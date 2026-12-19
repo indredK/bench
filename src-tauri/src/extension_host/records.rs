@@ -137,6 +137,10 @@ pub fn check_version_monotonic<R: Runtime>(
     check_monotonic_at(&records_root(app)?, extension_id, version)
 }
 
+pub fn removal_marker<R: Runtime>(app: &AppHandle<R>, id: &str) -> AppResult<PathBuf> {
+    Ok(record_path(&records_root(app)?, id)?.with_file_name("uninstalled"))
+}
+
 /// 清除版本水位（`ext_uninstall` 调用）。
 pub fn clear_record<R: Runtime>(app: &AppHandle<R>, extension_id: &str) -> AppResult<()> {
     clear_record_at(&records_root(app)?, extension_id)

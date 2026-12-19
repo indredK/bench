@@ -46,6 +46,7 @@ export function useExtensionCenterController() {
 
   const open = useCallback(
     async (id: string) => {
+      if (useExtensionCenterStore.getState().busyIds.length) return
       setBusy(id, true)
       try {
         await openExtension(id, i18n.language)
@@ -60,10 +61,16 @@ export function useExtensionCenterController() {
 
   const toggleEnabled = useCallback(
     async (item: ExtensionSummary) => {
+      const state = useExtensionCenterStore.getState()
+      if (state.busyIds.length || state.pendingPreview || state.loading) return false
       setBusy(item.id, true)
       try {
         const enabled = await setExtensionEnabled(item.id, !item.enabled)
-        setItems(items.map((entry) => (entry.id === item.id ? { ...entry, enabled } : entry)))
+        setItems(
+          useExtensionCenterStore
+            .getState()
+            .items.map((entry) => (entry.id === item.id ? { ...entry, enabled } : entry)),
+        )
         toast.success(
           enabled ? t("extensionCenter.toastEnabled") : t("extensionCenter.toastDisabled"),
         )
@@ -73,23 +80,27 @@ export function useExtensionCenterController() {
         setBusy(item.id, false)
       }
     },
-    [items, setBusy, setItems, t],
+    [setBusy, setItems, t],
   )
 
   const uninstall = useCallback(
     async (item: ExtensionSummary) => {
+      const state = useExtensionCenterStore.getState()
+      if (state.busyIds.length || state.pendingPreview || state.loading) return false
       setBusy(item.id, true)
       try {
         await uninstallExtension(item.id)
-        setItems(items.filter((entry) => entry.id !== item.id))
+        setItems(useExtensionCenterStore.getState().items.filter((entry) => entry.id !== item.id))
         toast.success(t("extensionCenter.toastUninstalled"))
+        return true
       } catch (rawError) {
         toast.error(translateError(t, rawError, t("extensionCenter.uninstallFailed")))
+        return false
       } finally {
         setBusy(item.id, false)
       }
     },
-    [items, setBusy, setItems, t],
+    [setBusy, setItems, t],
   )
 
   useEffect(() => {

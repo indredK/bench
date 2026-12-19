@@ -214,7 +214,7 @@ pub(crate) fn version_lt(a: &str, b: &str) -> bool {
     let a = normalize_version(a);
     let b = normalize_version(b);
     if let (Ok(va), Ok(vb)) = (semver::Version::parse(&a), semver::Version::parse(&b)) {
-        return va < vb;
+        return va.cmp_precedence(&vb).is_lt();
     }
     // Loose semver (e.g. "2.5") — try semver::Version with .0 padding.
     let pad = |s: &str| -> String {
@@ -229,14 +229,22 @@ pub(crate) fn version_lt(a: &str, b: &str) -> bool {
         semver::Version::parse(&pad(&a)),
         semver::Version::parse(&pad(&b)),
     ) {
-        return va < vb;
+        return va.cmp_precedence(&vb).is_lt();
     }
     // Final fallback: numeric segment-by-segment.
-    let to_nums =
-        |s: &str| -> Vec<u64> { s.split('.').filter_map(|p| p.parse::<u64>().ok()).collect() };
-    let na = to_nums(&a);
-    let nb = to_nums(&b);
-    na < nb
+    // Never discard invalid segments: unknown versions cannot prove an upgrade.
+    let numbers = |s: &str| {
+        s.split('.')
+            .map(str::parse::<u64>)
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let (Ok(mut left), Ok(mut right)) = (numbers(&a), numbers(&b)) else {
+        return false;
+    };
+    let len = left.len().max(right.len());
+    left.resize(len, 0);
+    right.resize(len, 0);
+    left < right
 }
 
 pub fn pick_latest(items: Vec<AppcastItem>) -> Option<AppcastItem> {
@@ -272,6 +280,7 @@ pub struct SparkleSource {
 impl SparkleSource {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
+            .https_only(true)
             .timeout(Duration::from_secs(8))
             .user_agent("bench-updater/1.0 (+macOS)")
             .build()
@@ -535,6 +544,10 @@ mod tests {
 
     #[test]
     fn version_lt_handles_v_prefix_and_padding() {
+        assert!(!version_lt("unknown", "2.5"));
+        assert!(!version_lt("1.2.3+1", "1.2.3+2"));
+        assert!(!version_lt("1.2", "1.2.0.0"));
+        assert!(version_lt("1.2.0.9", "1.2.0.10"));
         assert!(version_lt("2.5", "2.5.1"));
         assert!(version_lt("v2.5", "2.5.1"));
         assert!(!version_lt("2.5.1", "2.5"));

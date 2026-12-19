@@ -321,7 +321,8 @@ pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
                     engines_bench: version.engines.bench.clone(),
                     size: version.size,
                     published_at: version.published_at.clone(),
-                    yanked: version.yanked,
+                    yanked: version.yanked
+                        || registry::revoke_hit(&doc, &entry.id, &version.version).is_some(),
                     compatible,
                     installed,
                     update_available,
@@ -532,6 +533,7 @@ pub async fn ext_market_prepare(
     extension_id: String,
     version: String,
 ) -> AppResult<MarketInstallPreview> {
+    let _guard = super::mutation_guard()?;
     if !super::manifest::is_valid_extension_id(&extension_id) {
         return Err(AppError::invalid_input(format!(
             "invalid extension id `{extension_id}`"
@@ -690,6 +692,7 @@ pub async fn ext_market_commit(
     extension_id: String,
     version: String,
 ) -> AppResult<()> {
+    let _guard = super::mutation_guard()?;
     if !super::manifest::is_valid_extension_id(&extension_id) {
         return Err(AppError::invalid_input(format!(
             "invalid extension id `{extension_id}`"
@@ -735,8 +738,20 @@ pub async fn ext_market_commit(
             .map(Path::to_path_buf)
             .ok_or_else(|| AppError::internal("resolve extensions root failed"))?;
         let final_dir = extensions_root.join(&extension_id);
-        extraction::promote_staged_bundle(&staging_dir, &final_dir)?;
-        records::record_verified_version(&app, &manifest.id, &manifest.version)?;
+        if let Some(window) =
+            app.get_webview_window(&super::url::extension_window_label(&extension_id))
+        {
+            window
+                .destroy()
+                .map_err(|e| AppError::internal(format!("close extension: {e}")))?;
+        }
+        super::acl::revoke_extension_permissions(&extension_id);
+        extraction::promote_staged_bundle(&staging_dir, &final_dir, || {
+            records::record_verified_version(&app, &manifest.id, &manifest.version)
+        })?;
+        if let Ok(marker) = records::removal_marker(&app, &extension_id) {
+            let _ = fs::remove_file(marker);
+        }
         audit::record(
             &app,
             AuditEvent::Install,

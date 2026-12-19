@@ -345,7 +345,8 @@
 | 版本单调性      | market 安装/更新拒绝 `new <= installed`（对齐 `tauri.conf.json bundle.windows.allowDowngrades: false`） |
 | `expiresAt`     | 过期元数据被拒绝（防 freeze attack）                                                                    |
 | 插件版本        | 由 `manifest.version` 独立管理，与宿主版本解耦                                                          |
-| 卸载            | `ext_uninstall`：关窗 → 删除产物目录（仅限合法插件目录）；UI 走 `DestructiveConfirmDialog`              |
+| 卸载            | `ext_uninstall`：确认后关闭窗口，保留私有数据，记录主动卸载以阻止下次启动自动部署                       |
+| 重新安装        | 市场同版本可重装，复用权限确认与校验，保留禁用标记，替换或写版本失败时回滚                              |
 | 禁用            | 写 `.disabled` 标记文件；禁用时关闭已开窗口                                                             |
 
 ---

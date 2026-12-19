@@ -239,6 +239,77 @@ fn extract_app_metadata(app_path: &Path) -> Option<(String, String, String)> {
 
 type RawApp = (String, String, String, String, String, bool, u64);
 
+fn resolve_raw_app(
+    raw: RawApp,
+    installed_casks: &HashSet<String>,
+    outdated_casks: &HashSet<String>,
+    artifact_casks: &HashMap<String, String>,
+) -> crate::app_manager::types::AppInfo {
+    let (app_id, name, bundle_id, version, install_path, is_system, last_modified) = raw;
+    let has_mas_receipt =
+        !is_system && crate::app_manager::sources::mac_app_store::has_mas_receipt(&install_path);
+
+    let (
+        source_type,
+        source_id,
+        source_confidence,
+        source_evidence,
+        can_upgrade,
+        can_uninstall,
+        upgrade_available,
+    ) = if has_mas_receipt {
+        (
+            SourceType::AppStore,
+            String::new(),
+            1.0,
+            SourceEvidence::ExactReceipt,
+            false,
+            false,
+            false,
+        )
+    } else {
+        let source = resolve_macos_source_with_artifacts(
+            &name,
+            &bundle_id,
+            is_system,
+            installed_casks,
+            outdated_casks,
+            artifact_casks,
+        );
+        (
+            source.source_type,
+            source.source_id,
+            source.source_confidence,
+            source.source_evidence,
+            source.can_upgrade,
+            source.can_uninstall,
+            source.upgrade_available,
+        )
+    };
+
+    build_app_info(AppInfoInput {
+        app_id,
+        name,
+        version,
+        bundle_id,
+        install_path: install_path.clone(),
+        source_type,
+        source_id,
+        source_confidence,
+        source_evidence,
+        can_upgrade,
+        can_uninstall,
+        upgrade_available,
+        last_modified,
+        is_system_app: is_system,
+        launchable: true,
+        revealable: true,
+        launch_target: Some(LaunchTarget::AppBundle {
+            path: install_path.clone(),
+        }),
+    })
+}
+
 fn app_path_to_raw(path: &Path, is_system: bool) -> Option<RawApp> {
     let real_path = fs::canonicalize(path).ok()?;
     let install_path = real_path.to_string_lossy().to_string();
@@ -478,75 +549,16 @@ pub fn scan_installed_apps(
     let mut apps = Vec::new();
     let total_raw = raw.len();
 
-    for (idx, (app_id, name, bundle_id, version, install_path, is_system, last_modified)) in
-        raw.into_iter().enumerate()
-    {
+    for (idx, raw_app) in raw.into_iter().enumerate() {
         if cancel.load(std::sync::atomic::Ordering::Acquire) {
             break;
         }
-        let has_mas_receipt = !is_system
-            && crate::app_manager::sources::mac_app_store::has_mas_receipt(&install_path);
-
-        let (
-            source_type,
-            source_id,
-            source_confidence,
-            source_evidence,
-            can_upgrade,
-            can_uninstall,
-            upgrade_available,
-        ) = if has_mas_receipt {
-            (
-                SourceType::AppStore,
-                String::new(),
-                1.0,
-                SourceEvidence::ExactReceipt,
-                false,
-                false,
-                false,
-            )
-        } else {
-            let source = resolve_macos_source_with_artifacts(
-                &name,
-                &bundle_id,
-                is_system,
-                &installed_casks,
-                &outdated_casks,
-                &artifact_casks,
-            );
-            (
-                source.source_type,
-                source.source_id,
-                source.source_confidence,
-                source.source_evidence,
-                source.can_upgrade,
-                source.can_uninstall,
-                source.upgrade_available,
-            )
-        };
-
-        apps.push(build_app_info(AppInfoInput {
-            app_id,
-            name,
-            version,
-            bundle_id,
-            install_path: install_path.clone(),
-            source_type,
-            source_id,
-            source_confidence,
-            source_evidence,
-            can_upgrade,
-            can_uninstall,
-            upgrade_available,
-            last_modified,
-            is_system_app: is_system,
-            launchable: true,
-            revealable: true,
-            launch_target: Some(LaunchTarget::AppBundle {
-                path: install_path.clone(),
-            }),
-        }));
-
+        apps.push(resolve_raw_app(
+            raw_app,
+            &installed_casks,
+            &outdated_casks,
+            &artifact_casks,
+        ));
         if (idx + 1) % 20 == 0 || idx + 1 == total_raw {
             let _ = app_handle.emit(
                 "app-scan:progress",
@@ -1379,5 +1391,67 @@ mod tests {
         assert!(command.get_envs().any(|(key, value)| {
             key == "HOMEBREW_NO_AUTO_UPDATE" && value == Some(std::ffi::OsStr::new("1"))
         }));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
+#[ignore = "queries live update feeds for local applications"]
+async fn live_application_updates() {
+    use crate::app_manager::sources::SourceRegistry;
+    let cancel = &std::sync::atomic::AtomicBool::new(false);
+    let raw = scan_directory_raw(Path::new("/Applications"), false, SCAN_MAX_DEPTH, cancel);
+    let installed_casks = brew_path()
+        .and_then(|b| list_installed_casks(&b).ok())
+        .unwrap_or_default();
+    let artifact_casks = brew_path()
+        .and_then(|b| list_cask_artifacts(&b).ok())
+        .unwrap_or_default();
+    let outdated_casks = HashSet::new();
+    let mut apps = Vec::new();
+    for raw_app in raw {
+        apps.push(resolve_raw_app(
+            raw_app,
+            &installed_casks,
+            &outdated_casks,
+            &artifact_casks,
+        ));
+    }
+    let apps = deduplicate(apps);
+    let registry = SourceRegistry::default_macos();
+    println!(
+        "inventory={} matched={}",
+        apps.len(),
+        apps.iter()
+            .filter(|a| registry.match_source(a).is_some())
+            .count()
+    );
+    let report = registry.check_all(&apps).await;
+    println!("{:?}", report.providers);
+    println!("updates={}", report.updates.len());
+    for u in report.updates {
+        assert!(apps.iter().any(|app| app.app_id == u.app_id));
+        if let Some(notes) = &u.release_notes_inline {
+            println!(
+                "{}: {}",
+                u.app_name,
+                notes
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(100)
+                    .collect::<String>()
+            );
+        }
+        println!(
+            "{} {} -> {} {} notes={} size={:?}",
+            u.app_name,
+            u.current_version,
+            u.latest_version,
+            u.source,
+            u.release_notes_inline.is_some() || u.release_notes_url.is_some(),
+            u.size
+        );
     }
 }
