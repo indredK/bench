@@ -6,7 +6,7 @@ import type {
   MarketVersionSummary,
 } from "@/lib/tauri/types/extension-center"
 
-import { compareVersions, findAvailableUpdates, latestInstallable } from "./versions"
+import { marketAction, compareVersions, findAvailableUpdates, latestInstallable } from "./versions"
 
 const version = (
   value: string,
@@ -82,4 +82,17 @@ describe("findAvailableUpdates", () => {
   it("没有目录时返回空", () => {
     expect(findAvailableUpdates(null)).toEqual({})
   })
+})
+
+it("uses local state for uninstall, repair and downgrade prevention", () => {
+  const item = entry("demo", [
+    version("3.0.0", { compatible: false }),
+    version("2.0.0", { installed: true }),
+  ])
+  expect(marketAction(item)).toBe("install")
+  expect(marketAction(item, "2.0.0")).toBe("reinstall")
+  expect(marketAction(item, "1.0.0")).toBe("update")
+  expect(marketAction(item, "4.0.0")).toBeNull()
+  expect(findAvailableUpdates(listing([item]), { demo: "1.0.0" })).toEqual({ demo: "2.0.0" })
+  expect(findAvailableUpdates(listing([item]), {})).toEqual({})
 })

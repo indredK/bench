@@ -628,7 +628,6 @@ describe("Tauri contracts", () => {
 // a struct param for these commands it should expand it to the struct fields.
 const COMMANDS_WITH_FLAT_STRUCT_ARGS = new Set([
   "create_term", // TermInput passed as individual fields (industryId, categoryId, ...)
-  "install_app_update", // InstallUpdateRequest passed as individual fields (updateId, inventoryRevision)
 ])
 
 function flattenContractValues(contractGroup: Record<string, Record<string, string>>): string[] {

@@ -2,6 +2,12 @@
 
 本文件只记录仍影响当前实现的方向性取舍；“做什么”以 [DIRECTION.md](../roadmap/DIRECTION.md) 为准，当前风险以 [audit-report.md](./audit-report.md) 为准。已推翻和已完成历史由 Git 保留。
 
+## D-045 · 已安装软件的后台提醒由宿主负责
+
+- 宿主运行期间复用共享清单和更新检查命令，插件关闭后仍能检查。设置与 Bench 自身更新开关独立，版本提醒按应用标识去重。
+- 仅插件接受用户的安装操作。下载缺少校验材料时提供启动入口。App Store 只接受匹配 bundle 标识的桌面条目，查询失败不代表已是最新。
+- macOS 本机只读复核可在 src-tauri 运行 `cargo test --lib live_application_updates -- --ignored --nocapture`。此命令联网检查 /Applications，会打印应用名和版本，勿在公共 CI 运行。
+
 ## D-044 · 显式检查原生应用版本，区分更新元数据与下载内容
 
 - 2026-12-13 采纳。跨端接入打开时只读本地应用，手动检查时才下载私有 CI 包。两款应用共用一次归档校验，复用安装路径的来源和签名约束。比较 CFBundleShortVersionString，未知版本保持未知。版本提示不授权覆盖或卸载。

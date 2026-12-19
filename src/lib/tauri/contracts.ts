@@ -237,9 +237,10 @@ export const TAURI_COMMAND_CONTRACTS = {
   open_in_mac_app_store_updates: defineTauriCommand<undefined, void>()(
     "open_in_mac_app_store_updates",
   ),
-  install_app_update: defineTauriCommand<{ updateId: string; inventoryRevision: number }, void>()(
-    "install_app_update",
-  ),
+  install_app_update: defineTauriCommand<
+    { request: { updateId: string; inventoryRevision: number } },
+    void
+  >()("install_app_update"),
   cancel_app_update: defineTauriCommand<{ appId: string }, void>()("cancel_app_update"),
   scan_dev_projects: defineTauriCommand<{ rootPath: string }, ScanResult>()("scan_dev_projects"),
   cleanup_projects: defineTauriCommand<{ projects: ProjectInfo[] }, CleanupResult>()(
@@ -1468,7 +1469,7 @@ export const TAURI_COMMAND_ARG_KEYS = {
   check_all_app_updates: ["forceRefresh"],
   open_in_mac_app_store: ["adamId"],
   open_in_mac_app_store_updates: [],
-  install_app_update: ["updateId", "inventoryRevision"],
+  install_app_update: ["request"],
   cancel_app_update: ["appId"],
   scan_dev_projects: ["rootPath"],
   cleanup_projects: ["projects"],

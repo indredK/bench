@@ -784,7 +784,7 @@ pub async fn check_all_app_updates(
             }
         }
         let report = state.get_cached_update_report();
-        return if report.checked_at > 0 {
+        return if report.checked_at > 0 && report.inventory_revision == state.inventory_revision() {
             Ok(report)
         } else {
             Err(AppError::internal("UPDATE_CHECK_LEADER_FAILED"))
@@ -799,17 +799,17 @@ pub async fn check_all_app_updates(
             .unwrap_or(0);
         if last != 0 && now.saturating_sub(last) < UPDATE_CACHE_TTL_MS {
             let report = state.get_cached_update_report();
-            state.finish_update_check();
-            return Ok(report);
+            if report.inventory_revision == state.inventory_revision() {
+                state.finish_update_check();
+                return Ok(report);
+            }
         }
     }
 
-    let apps = {
+    let (apps, inventory_revision) = {
         let guard = state.apps.lock().unwrap_or_else(|e| e.into_inner());
-        guard.clone()
+        (guard.clone(), state.inventory_revision())
     };
-
-    let inventory_revision = state.inventory_revision();
     let report_result: AppResult<UpdateScanReport> = if is_macos() {
         let registry = sources::SourceRegistry::default_macos();
         let checked = registry.check_all(&apps).await;
@@ -839,7 +839,12 @@ pub async fn check_all_app_updates(
             inventory_revision,
         ))
     };
-    let outcome = report_result.map(|report| state.cache_update_report(report));
+    let outcome = report_result.and_then(|report| {
+        if inventory_revision != state.inventory_revision() {
+            return Err(AppError::internal("SU_STALE_INVENTORY_REVISION"));
+        }
+        Ok(state.cache_update_report(report))
+    });
     state.finish_update_check();
     outcome
 }

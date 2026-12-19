@@ -83,3 +83,11 @@ pub fn maybe_auto_open_poc(app: &AppHandle) {
         Err(e) => eprintln!("[extension_host] auto open extension window failed: {e}"),
     }
 }
+
+// Fail fast on overlapping mutations. Never block a window callback on a download.
+fn mutation_guard() -> crate::error::AppResult<tokio::sync::MutexGuard<'static, ()>> {
+    static MUTATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    MUTATION.try_lock().map_err(|_| {
+        crate::error::AppError::new("EXTENSION_BUSY", "Extension operation in progress")
+    })
+}

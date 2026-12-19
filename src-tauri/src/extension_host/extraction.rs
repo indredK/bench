@@ -46,27 +46,54 @@ impl Default for ExtractLimits {
     }
 }
 
-/// 校验通过后原子落位：staging → 正式目录。
-///
-/// - 正式目录已存在（覆盖更新）：先整体移除旧产物（此时新产物已通过全部
-///   校验，替换窗口极小；spec §6.1 步骤 8 的语义）；
-/// - rename 失败：清理 staging，正式目录保持不变。
-pub fn promote_staged_bundle(staging: &Path, final_dir: &Path) -> AppResult<()> {
+/// Keep the previous bundle until both promotion and version recording succeed.
+pub fn promote_staged_bundle(
+    staging: &Path,
+    final_dir: &Path,
+    record: impl FnOnce() -> AppResult<()>,
+) -> AppResult<()> {
     if !staging.is_dir() {
-        return Err(AppError::internal(format!(
-            "staging dir missing: {}",
-            staging.display()
-        )));
+        return Err(AppError::internal("staging dir missing"));
     }
-    if final_dir.exists() {
-        fs::remove_dir_all(final_dir)
-            .map_err(|e| AppError::io(format!("remove previous bundle: {e}")))?;
+    let parent = final_dir
+        .parent()
+        .ok_or_else(|| AppError::internal("missing extensions root"))?;
+    fs::create_dir_all(parent).map_err(|e| AppError::io(format!("create extensions root: {e}")))?;
+    let previous = parent.join(format!(".previous-{}", uuid::Uuid::new_v4()));
+    let replacing = final_dir
+        .try_exists()
+        .map_err(|e| AppError::io(e.to_string()))?;
+    let rename = |from: &Path, to: &Path| {
+        fs::rename(from, to)
+            .map_err(|e| AppError::io(format!("move {} to {}: {e}", from.display(), to.display())))
+    };
+    if replacing {
+        let marker = super::manifest::EXT_DISABLED_MARKER;
+        if final_dir
+            .join(marker)
+            .try_exists()
+            .map_err(|e| AppError::io(e.to_string()))?
+        {
+            fs::write(staging.join(marker), "")
+                .map_err(|e| AppError::io(format!("retain disabled state: {e}")))?;
+        }
+        rename(final_dir, &previous)?;
     }
-    fs::rename(staging, final_dir).map_err(|e| {
-        // 失败即清理 staging，不留半成品。
-        let _ = fs::remove_dir_all(staging);
-        AppError::io(format!("promote staged bundle: {e}"))
-    })
+    let outcome = rename(staging, final_dir).and_then(|()| {
+        if let Err(error) = record() {
+            rename(final_dir, staging)?;
+            return Err(error);
+        }
+        Ok(())
+    });
+    if replacing {
+        if outcome.is_err() {
+            rename(&previous, final_dir)?;
+        } else if let Err(error) = fs::remove_dir_all(&previous) {
+            eprintln!("[extension_host] previous bundle cleanup: {error}");
+        }
+    }
+    outcome
 }
 
 /// 安全解压插件 zip 到 `target_dir`（必须为空或不存在）。
@@ -514,6 +541,34 @@ mod tests {
     }
 
     #[test]
+    fn install_reinstall_and_rollback_preserve_disabled_state() {
+        let root = temp_root("lifecycle");
+        let target = root.join("extensions/demo");
+        let stage = root.join("stage");
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join("index.html"), "old").unwrap();
+        promote_staged_bundle(&stage, &target, || Ok(())).unwrap();
+        fs::write(target.join(".disabled"), "").unwrap();
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join("index.html"), "new").unwrap();
+        assert!(
+            promote_staged_bundle(&stage, &target, || Err(AppError::io("record failed"))).is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("index.html")).unwrap(),
+            "old"
+        );
+        assert!(target.join(".disabled").exists());
+        promote_staged_bundle(&stage, &target, || Ok(())).unwrap();
+        assert!(target.join(".disabled").exists());
+        assert_eq!(
+            fs::read_to_string(target.join("index.html")).unwrap(),
+            "new"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn promotes_staged_bundle_and_replaces_previous() {
         let root = temp_root("promote");
         let staging = root.join("staging");
@@ -523,7 +578,7 @@ mod tests {
         fs::create_dir_all(&final_dir).expect("final");
         fs::write(final_dir.join("index.html"), b"old").expect("old bundle");
 
-        promote_staged_bundle(&staging, &final_dir).expect("promote");
+        promote_staged_bundle(&staging, &final_dir, || Ok(())).expect("promote");
         assert_eq!(
             fs::read_to_string(final_dir.join("index.html")).unwrap(),
             "new"
@@ -540,7 +595,7 @@ mod tests {
         fs::create_dir_all(&final_dir).expect("final");
         fs::write(final_dir.join("index.html"), b"old").expect("old bundle");
         let missing_staging = root.join("missing-staging");
-        let err = promote_staged_bundle(&missing_staging, &final_dir).unwrap_err();
+        let err = promote_staged_bundle(&missing_staging, &final_dir, || Ok(())).unwrap_err();
         assert_eq!(err.code, "INTERNAL");
         assert_eq!(
             fs::read_to_string(final_dir.join("index.html")).unwrap(),

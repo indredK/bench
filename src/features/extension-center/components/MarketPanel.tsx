@@ -11,6 +11,7 @@ import { ArrowRight, Loader2, Puzzle } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import type {
+  ExtensionSummary,
   MarketExtensionSummary,
   MarketListing,
   RevokedHit,
@@ -18,9 +19,9 @@ import type {
 import type { AppErrorShape } from "@/lib/tauri/errors"
 
 import { selectMetadata, useResolvedLocale } from "../lib/metadata"
-import { latestInstallable } from "../lib/versions"
+import { latestInstallable, marketAction } from "../lib/versions"
 
-const GRID = "grid-cols-[minmax(0,1fr)_9rem_8rem_8rem]"
+const GRID = "grid-cols-[minmax(0,1fr)_9rem_7rem_15rem] min-w-[43rem]"
 
 export function MarketPanel({
   listing,
@@ -28,6 +29,10 @@ export function MarketPanel({
   error,
   busyIds,
   installedVersions,
+  installed,
+  onOpen,
+  onUninstall,
+  blocked,
   onRefresh,
   onInstall,
 }: {
@@ -36,6 +41,10 @@ export function MarketPanel({
   error: AppErrorShape | null
   busyIds: string[]
   /** 本地已装插件的版本（id → version），用来显示「已装 → 最新」。 */
+  installed: ExtensionSummary[]
+  onOpen: (id: string) => void
+  onUninstall: (item: ExtensionSummary) => void
+  blocked: boolean
   installedVersions: Record<string, string>
   onRefresh: () => void
   onInstall: (extensionId: string, version: string) => void
@@ -102,7 +111,7 @@ export function MarketPanel({
           <p className="text-sm">{t("extensionCenter.market.empty")}</p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-lg border">
+        <div className="overflow-x-auto rounded-lg border">
           <div
             className={`bg-muted/50 text-muted-foreground grid ${GRID} items-center gap-3 px-4 py-2 text-xs font-medium`}
           >
@@ -118,6 +127,10 @@ export function MarketPanel({
               locale={locale}
               revoked={revokedById.get(entry.id)}
               installedVersion={installedVersions[entry.id]}
+              local={installed.find((item) => item.id === entry.id)}
+              onOpen={onOpen}
+              onUninstall={onUninstall}
+              blocked={blocked}
               busy={entry.versions.some((version) =>
                 busyIds.includes(`${entry.id}@${version.version}`),
               )}
@@ -135,12 +148,20 @@ function MarketRow({
   locale,
   revoked,
   installedVersion,
+  local,
+  onOpen,
+  onUninstall,
+  blocked,
   busy,
   onInstall,
 }: {
   entry: MarketExtensionSummary
   locale: string
   revoked: RevokedHit | undefined
+  local: ExtensionSummary | undefined
+  onOpen: (id: string) => void
+  onUninstall: (item: ExtensionSummary) => void
+  blocked: boolean
   installedVersion: string | undefined
   busy: boolean
   onInstall: (extensionId: string, version: string) => void
@@ -148,7 +169,7 @@ function MarketRow({
   const { t } = useTranslation()
   const latest = latestInstallable(entry)
   const description = selectMetadata(locale, { zh: entry.descriptionZh, en: entry.descriptionEn })
-  const canInstall = Boolean(latest && !latest.installed && latest.compatible && !revoked)
+  const action = revoked ? null : marketAction(entry, installedVersion)
   const detail = [entry.id, entry.publisherName].filter(Boolean).join(" · ")
 
   return (
@@ -167,22 +188,22 @@ function MarketRow({
         ) : null}
       </div>
       <span className="inline-flex items-center gap-1 font-mono text-xs">
-        {latest?.updateAvailable && installedVersion ? (
+        {action === "update" && latest && installedVersion ? (
           <>
             <span className="text-muted-foreground">{installedVersion}</span>
             <ArrowRight size={11} className="text-muted-foreground" aria-hidden />
             <span className="font-semibold">{latest.version}</span>
           </>
         ) : (
-          (latest?.version ?? "—")
+          (installedVersion ?? latest?.version ?? "—")
         )}
       </span>
       <div className="flex flex-col items-start gap-1">
-        {latest?.updateAvailable ? (
+        {action === "update" ? (
           <Badge variant="outline" className="border-blue-300 text-blue-700 dark:text-blue-300">
             {t("extensionCenter.market.updateAvailable")}
           </Badge>
-        ) : latest?.installed ? (
+        ) : installedVersion ? (
           <Badge variant="secondary">{t("extensionCenter.market.installed")}</Badge>
         ) : (
           <span className="text-muted-foreground text-xs">
@@ -195,19 +216,39 @@ function MarketRow({
           </Badge>
         ) : null}
       </div>
-      <div className="flex justify-end">
-        {latest && (canInstall || (latest.updateAvailable && !revoked)) ? (
+      <div className="flex flex-wrap justify-end gap-1">
+        {local?.enabled && local.compatible && !revoked && (
+          <Button variant="outline" size="sm" disabled={blocked} onClick={() => onOpen(local.id)}>
+            {t("extensionCenter.open")}
+          </Button>
+        )}
+        {latest && action && (
           <Button
+            variant={action === "reinstall" ? "outline" : "default"}
             size="sm"
-            disabled={busy || !canInstall}
+            disabled={blocked || busy}
             onClick={() => onInstall(entry.id, latest.version)}
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : null}
-            {latest.updateAvailable
+            {action === "update"
               ? t("extensionCenter.market.update")
-              : t("extensionCenter.market.install")}
+              : action === "reinstall"
+                ? t("extensionCenter.market.reinstall")
+                : t("extensionCenter.market.install")}
           </Button>
-        ) : null}
+        )}
+        {local && (
+          <Button
+            className="text-destructive"
+            size="sm"
+            variant="ghost"
+            disabled={blocked}
+            onClick={() => onUninstall(local)}
+          >
+            {t("extensionCenter.uninstall")}
+          </Button>
+        )}
+        {!latest && <Badge variant="outline">{t("extensionCenter.market.yanked")}</Badge>}
       </div>
     </div>
   )

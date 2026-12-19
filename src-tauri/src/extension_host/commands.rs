@@ -156,7 +156,7 @@ pub fn ext_list_installed(app: AppHandle) -> AppResult<Vec<ExtensionSummary>> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if !path.is_dir() || entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
         let (manifest, _canonical) = match read_manifest(&path) {
@@ -298,6 +298,7 @@ pub fn ext_open(app: AppHandle, extension_id: String, locale: Option<String>) ->
 /// 使重装旧版本不被历史水位卡死。
 #[tauri::command]
 pub fn ext_uninstall(app: AppHandle, extension_id: String) -> AppResult<()> {
+    let _guard = super::mutation_guard()?;
     let dir = extension_dir(&app, &extension_id)?;
     // 仅允许删除合法插件目录（防止误删任意路径）。
     let (manifest, _canonical) = read_manifest(&dir)?;
@@ -307,11 +308,17 @@ pub fn ext_uninstall(app: AppHandle, extension_id: String) -> AppResult<()> {
             manifest.id
         )));
     }
-    acl::revoke_extension_permissions(&extension_id);
-    if let Some(existing) = app.get_webview_window(extension_window_label(&extension_id).as_str()) {
-        let _ = existing.close();
+    let marker = records::removal_marker(&app, &extension_id)?;
+    if let Some(parent) = marker.parent() {
+        fs::create_dir_all(parent).map_err(|e| AppError::io(e.to_string()))?;
     }
-    fs::remove_dir_all(&dir).map_err(|e| AppError::io(format!("uninstall {extension_id}: {e}")))?;
+    if let Some(existing) = app.get_webview_window(extension_window_label(&extension_id).as_str()) {
+        existing
+            .destroy()
+            .map_err(|e| AppError::internal(format!("close extension: {e}")))?;
+    }
+    acl::revoke_extension_permissions(&extension_id);
+    retire_bundle(&dir, &marker)?;
     // 产物已删除；水位清理失败不阻断卸载（仅记录）。
     if let Err(error) = records::clear_record(&app, &extension_id) {
         eprintln!("[extension_host] clear version record for `{extension_id}` failed: {error}");
@@ -329,6 +336,7 @@ pub fn ext_uninstall(app: AppHandle, extension_id: String) -> AppResult<()> {
 /// 启用/禁用插件（以 `.disabled` 标记实现；禁用时关闭已开窗口），返回新状态。
 #[tauri::command]
 pub fn ext_set_enabled(app: AppHandle, extension_id: String, enabled: bool) -> AppResult<bool> {
+    let _guard = super::mutation_guard()?;
     let dir = extension_dir(&app, &extension_id)?;
     // id 合法性之外再确认插件存在（manifest 可读）。
     let (manifest, _canonical) = read_manifest(&dir)?;
@@ -449,4 +457,36 @@ pub fn ext_poc_report(app: AppHandle, payload: Value) -> AppResult<()> {
     file.write_all(line.as_bytes())
         .map_err(|e| AppError::io(format!("append diagnostics: {e}")))?;
     Ok(())
+}
+
+fn retire_bundle(dir: &Path, marker: &Path) -> AppResult<()> {
+    fs::write(marker, "").map_err(|e| AppError::io(format!("persist uninstall: {e}")))?;
+    let retired = dir.with_file_name(format!(".removed-{}", uuid::Uuid::new_v4()));
+    if let Err(error) = fs::rename(dir, &retired) {
+        let _ = fs::remove_file(marker);
+        return Err(AppError::io(format!("uninstall extension: {error}")));
+    }
+    if let Err(error) = fs::remove_dir_all(retired) {
+        eprintln!("[extension_host] cleanup after uninstall: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn uninstall_preserves_private_data_and_marks_only_successful_removals() {
+    let root = std::env::temp_dir().join(format!("bench-retire-{}", uuid::Uuid::new_v4()));
+    let dir = root.join("extensions/demo");
+    let marker = root.join("uninstalled");
+    let data = root.join("extension-data/demo");
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("settings"), "saved").unwrap();
+    assert!(retire_bundle(&dir, &marker).is_err());
+    assert!(!marker.exists());
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("index.html"), "demo").unwrap();
+    retire_bundle(&dir, &marker).unwrap();
+    assert!(!dir.exists());
+    assert!(marker.is_file());
+    assert_eq!(fs::read_to_string(data.join("settings")).unwrap(), "saved");
+    fs::remove_dir_all(root).ok();
 }

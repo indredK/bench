@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { useReducedMotionProps } from "@/lib/motion-utils"
 import { appFeatures, createNavigationItems, createConfigItems } from "@/features/registry"
 import { requestFeatureRefresh } from "@/features/refresh"
+import { useSoftwareMonitor } from "@/shared/app-inventory/useSoftwareMonitor"
 import { useUpdaterController } from "@/features/updater/hooks/useUpdaterController"
 import { listStartupIssues, markMainReady } from "@/lib/tauri/commands/bootstrap"
 import { getAuthProxyInboxStatus } from "@/lib/tauri/commands/account-manager"
@@ -120,6 +121,7 @@ function FeaturePanel({ location }: { location: string }) {
 
 function App() {
   const { t } = useTranslation()
+  useSoftwareMonitor()
   const updater = useUpdaterController()
   useWindowTheme()
   const navLayout = useNavigationLayout()

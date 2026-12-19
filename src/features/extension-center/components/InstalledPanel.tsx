@@ -13,7 +13,7 @@ import type { AppErrorShape } from "@/lib/tauri/errors"
 
 import { selectMetadata, useResolvedLocale } from "../lib/metadata"
 
-const GRID = "grid-cols-[minmax(0,1fr)_9rem_4.5rem_6.5rem_15rem]"
+const GRID = "grid-cols-[minmax(9rem,1fr)_9rem_4.5rem_6.5rem_17rem] min-w-[51rem]"
 
 export function InstalledPanel({
   items,
@@ -21,6 +21,8 @@ export function InstalledPanel({
   error,
   busyIds,
   updates,
+  repairs,
+  onBrowse,
   updating,
   onRefresh,
   onOpen,
@@ -33,6 +35,8 @@ export function InstalledPanel({
   error: AppErrorShape | null
   busyIds: string[]
   /** id → 市场上可更新到的版本。 */
+  repairs: Set<string>
+  onBrowse: () => void
   updates: Record<string, string>
   /** 正在 prepare 的更新（`id@version`）。 */
   updating: (id: string, version: string) => boolean
@@ -71,12 +75,15 @@ export function InstalledPanel({
       <div className="rounded-lg border border-dashed p-8 text-center">
         <p className="text-sm font-medium">{t("extensionCenter.empty")}</p>
         <p className="text-muted-foreground mt-1 text-xs">{t("extensionCenter.emptyHint")}</p>
+        <Button className="mt-3" onClick={onBrowse}>
+          {t("extensionCenter.tabMarket")}
+        </Button>
       </div>
     )
   }
 
   return (
-    <div className="overflow-hidden rounded-lg border">
+    <div className="overflow-x-auto rounded-lg border">
       <div
         className={`bg-muted/50 text-muted-foreground grid ${GRID} items-center gap-3 px-4 py-2 text-xs font-medium`}
       >
@@ -87,9 +94,9 @@ export function InstalledPanel({
         <span className="text-right">{t("extensionCenter.actions")}</span>
       </div>
       {items.map((item) => {
-        const busy = busyIds.includes(item.id)
+        const busy = busyIds.length > 0
         const target = updates[item.id]
-        const preparing = target ? updating(item.id, target) : false
+        const preparing = updating(item.id, target ?? item.version)
         return (
           <div key={item.id} className={`grid ${GRID} items-center gap-3 border-t px-4 py-2.5`}>
             <div className="min-w-0">
@@ -129,21 +136,23 @@ export function InstalledPanel({
                 <Badge variant="destructive">{t("extensionCenter.incompatible")}</Badge>
               )}
             </div>
-            <div className="flex justify-end gap-1.5">
-              {target ? (
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {target || repairs.has(item.id) ? (
                 <Button
                   size="sm"
                   disabled={busy || preparing}
-                  onClick={() => onUpdate(item.id, target)}
+                  onClick={() => onUpdate(item.id, target ?? item.version)}
                 >
                   {preparing ? <Loader2 size={14} className="animate-spin" /> : null}
-                  {t("extensionCenter.market.update")}
+                  {target
+                    ? t("extensionCenter.market.update")
+                    : t("extensionCenter.market.reinstall")}
                 </Button>
               ) : null}
               <Button
                 size="sm"
                 variant="outline"
-                disabled={busy || !item.enabled}
+                disabled={busy || !item.enabled || !item.compatible}
                 onClick={() => onOpen(item.id)}
               >
                 {t("extensionCenter.open")}

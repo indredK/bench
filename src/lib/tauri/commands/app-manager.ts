@@ -81,8 +81,7 @@ export function openMacAppStoreUpdates() {
  */
 export function installAppUpdate(update: UpdateInfo) {
   return invokeTauriCommand(TAURI_COMMANDS.appManager.installAppUpdate, {
-    updateId: update.updateId,
-    inventoryRevision: update.inventoryRevision,
+    request: { updateId: update.updateId, inventoryRevision: update.inventoryRevision },
   })
 }
 

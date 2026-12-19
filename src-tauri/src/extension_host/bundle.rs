@@ -88,6 +88,12 @@ fn deploy_one<R: Runtime>(app: &AppHandle<R>, bundled_dir: &Path, installed_dir:
         );
         return false;
     };
+    if installed_dir.file_name().and_then(|s| s.to_str()) != Some(manifest.id.as_str())
+        || (!installed_dir.exists()
+            && records::removal_marker(app, &manifest.id).map_or(true, |path| path.exists()))
+    {
+        return false;
+    }
     // 拷入前先校验包内完整性（资源在包内也可能被篡改/损坏）。
     if let Err(error) = integrity::verify_bundle_integrity(bundled_dir, &manifest) {
         eprintln!(
@@ -113,32 +119,18 @@ fn deploy_one<R: Runtime>(app: &AppHandle<R>, bundled_dir: &Path, installed_dir:
         }
     }
 
-    // 保留用户禁用标记。
-    let disabled_marker = installed_dir.join(super::manifest::EXT_DISABLED_MARKER);
-    let disabled_backup = fs::read(&disabled_marker).ok();
-
-    if installed_dir.exists() {
-        if let Err(error) = fs::remove_dir_all(installed_dir) {
-            eprintln!(
-                "[extension_host] bundled deploy: remove old bundle `{}` failed: {error}",
-                manifest.id
-            );
-            return false;
-        }
-    }
-    if let Err(error) = copy_dir_recursive(bundled_dir, installed_dir) {
-        eprintln!(
-            "[extension_host] bundled deploy: copy `{}` failed: {error}",
-            manifest.id
-        );
+    let staging = installed_dir.with_file_name(format!(".deploy-{}", uuid::Uuid::new_v4()));
+    let result = copy_dir_recursive(bundled_dir, &staging)
+        .and_then(|()| integrity::verify_bundle_integrity(&staging, &manifest))
+        .and_then(|()| {
+            super::extraction::promote_staged_bundle(&staging, installed_dir, || {
+                records::record_verified_version(app, &manifest.id, &manifest.version)
+            })
+        });
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&staging);
+        eprintln!("[extension_host] bundled deploy: {}: {error}", manifest.id);
         return false;
-    }
-    if let Some(marker) = disabled_backup {
-        let _ = fs::write(&disabled_marker, marker);
-    }
-    // bundled 升级属于受信分发，抬升版本水位（防后续旧包重放）。
-    if let Err(error) = records::record_verified_version(app, &manifest.id, &manifest.version) {
-        eprintln!("[extension_host] bundled deploy: record version failed: {error}");
     }
     audit::record(
         app,
