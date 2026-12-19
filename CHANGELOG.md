@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.42.0](https://github.com/indredK/bench/compare/v1.41.0...v1.42.0) (2026-12-13)
+
+
+### Features
+
+* merge develop for Bench 1.42.0 ([edaa824](https://github.com/indredK/bench/commit/edaa824d718076a6a29284cff2ef9699eb29ae61))
+* 新增跨端接入原生应用版本检查功能 ([6f96445](https://github.com/indredK/bench/commit/6f964459ca81ebc02b00e77242ab904b7e8fdce3))
+
 ## [1.41.0](https://github.com/indredK/bench/compare/v1.40.0...v1.41.0) (2026-11-03)
 
 
