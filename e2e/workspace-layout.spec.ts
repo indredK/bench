@@ -183,6 +183,13 @@ test("plugin actions stay aligned while preparing and reinstall comes last", asy
   await gotoWithMockedTauri(page, "/extension-center", {
     language: await locale(page),
     handlers: {
+      ext_private_vault_status: {
+        unlocked: true,
+        hasToken: true,
+        registryUrl: null,
+        hasCustomPin: false,
+      },
+      ext_embed_hide_all: null,
       ext_list_installed: [item],
       ext_market_list: { extensions: [extension], revokedHits: [] },
       ext_market_prepare: { __mockReject: { code: "offline", message: "Offline", afterMs: 1200 } },
