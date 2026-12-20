@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.44.0](https://github.com/indredK/bench/compare/v1.43.0...v1.44.0) (2026-12-20)
+
+
+### Features
+
+* stabilize macOS tray startup and desktop workspace layouts ([adf5633](https://github.com/indredK/bench/commit/adf563342942ac453b919ca497ca37dfa08e35a5))
+* 修复 macOS 启动时 Dock 闪现，稳定页面布局并改进插件和命令中心 ([f7c6dfa](https://github.com/indredK/bench/commit/f7c6dfac0c6f9c19475466698f20ed41af8caf01))
+
 ## [1.43.0](https://github.com/indredK/bench/compare/v1.42.0...v1.43.0) (2026-12-19)
 
 
