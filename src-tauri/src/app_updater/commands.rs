@@ -2,13 +2,220 @@ use super::state::{CheckTicket, InFlightCheckResult, UpdaterCache};
 use super::types::{
     AppUpdateDownloadEvent, AppUpdateInfo, AppUpdateInstallResult, APP_UPDATER_DOWNLOAD_EVENT,
 };
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Runtime};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use crate::error::{AppError, AppResult};
 
 /// 下载进度事件的最小间隔。
-const PROGRESS_EMIT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(80);
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(80);
+const GITHUB_RELEASES_API_URL: &str =
+    "https://api.github.com/repos/indredK/bench/releases?per_page=5";
+const GITHUB_API_VERSION: &str = "2022-11-28";
+const UPDATER_USER_AGENT: &str = "Bench-Updater";
+
+#[derive(Debug, Deserialize)]
+struct GitHubRelease {
+    draft: bool,
+    prerelease: bool,
+    #[serde(default)]
+    assets: Vec<GitHubReleaseAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubReleaseAsset {
+    name: String,
+    url: String,
+}
+
+fn percent_decode_segment(value: &str) -> String {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut iter = value.as_bytes().iter().copied();
+    while let Some(byte) = iter.next() {
+        if byte == b'%' {
+            let high = iter.next();
+            let low = iter.next();
+            if let (Some(h), Some(l)) = (high, low) {
+                let hex = |b: u8| match b {
+                    b'0'..=b'9' => Some(b - b'0'),
+                    b'a'..=b'f' => Some(b - b'a' + 10),
+                    b'A'..=b'F' => Some(b - b'A' + 10),
+                    _ => None,
+                };
+                if let (Some(hv), Some(lv)) = (hex(h), hex(l)) {
+                    bytes.push((hv << 4) | lv);
+                    continue;
+                }
+                bytes.push(b'%');
+                bytes.push(h);
+                bytes.push(l);
+                continue;
+            }
+            bytes.push(b'%');
+            if let Some(h) = high {
+                bytes.push(h);
+            }
+            if let Some(l) = low {
+                bytes.push(l);
+            }
+            continue;
+        }
+        bytes.push(byte);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// 将 `latest.json` 中指向公开下载页的 `platforms.<target>.url` 重写为 GitHub API 资产地址，
+/// 使 `tauri-plugin-updater` 携带 `Authorization: Bearer <PAT>` 与 `Accept: application/octet-stream`
+/// 可直接从私有仓库拉取更新包并走原生 minisign 签名校验。
+fn rewrite_manifest_asset_urls(
+    manifest: &mut serde_json::Value,
+    assets: &[GitHubReleaseAsset],
+) -> Result<(), String> {
+    let asset_map: HashMap<&str, &str> = assets
+        .iter()
+        .map(|asset| (asset.name.as_str(), asset.url.as_str()))
+        .collect();
+
+    let platforms = manifest
+        .get_mut("platforms")
+        .and_then(|value| value.as_object_mut())
+        .ok_or_else(|| "release manifest missing platforms object".to_string())?;
+
+    for (platform, entry) in platforms.iter_mut() {
+        let Some(entry_obj) = entry.as_object_mut() else {
+            continue;
+        };
+        let Some(raw_url) = entry_obj
+            .get("url")
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        let parsed = url::Url::parse(&raw_url)
+            .map_err(|error| format!("invalid release asset url for {platform}: {error}"))?;
+        let file_name = parsed
+            .path_segments()
+            .and_then(|mut segments| segments.next_back())
+            .map(percent_decode_segment)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| format!("release asset url missing file name for {platform}"))?;
+
+        if let Some(api_url) = asset_map.get(file_name.as_str()) {
+            entry_obj.insert(
+                "url".to_string(),
+                serde_json::Value::String((*api_url).to_string()),
+            );
+        }
+    }
+
+    Ok(())
+}
+
+async fn fetch_private_github_manifest(token: &str) -> Result<serde_json::Value, String> {
+    let client = reqwest::Client::builder()
+        .user_agent(UPDATER_USER_AGENT)
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|error| format!("network client init failed: {error}"))?;
+
+    let releases_resp = client
+        .get(GITHUB_RELEASES_API_URL)
+        .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
+        .send()
+        .await
+        .map_err(|error| format!("network request failed: {error}"))?;
+
+    let status = releases_resp.status();
+    if !status.is_success() {
+        return Err(format!("HTTP status {}", status.as_u16()));
+    }
+
+    let releases: Vec<GitHubRelease> = releases_resp
+        .json()
+        .await
+        .map_err(|error| format!("release metadata deserialize failed: {error}"))?;
+
+    let release = releases
+        .into_iter()
+        .find(|item| {
+            !item.draft
+                && !item.prerelease
+                && item.assets.iter().any(|asset| asset.name == "latest.json")
+        })
+        .ok_or_else(|| "release manifest not found (404)".to_string())?;
+
+    let latest_asset = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == "latest.json")
+        .ok_or_else(|| "release manifest not found (404)".to_string())?;
+
+    let manifest_resp = client
+        .get(&latest_asset.url)
+        .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(reqwest::header::ACCEPT, "application/octet-stream")
+        .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
+        .send()
+        .await
+        .map_err(|error| format!("network request failed: {error}"))?;
+
+    let manifest_status = manifest_resp.status();
+    if !manifest_status.is_success() {
+        return Err(format!("HTTP status {}", manifest_status.as_u16()));
+    }
+
+    let mut manifest: serde_json::Value = manifest_resp
+        .json()
+        .await
+        .map_err(|error| format!("release json deserialize failed: {error}"))?;
+
+    rewrite_manifest_asset_urls(&mut manifest, &release.assets)?;
+    Ok(manifest)
+}
+
+async fn check_update_with_optional_pat<R: Runtime>(
+    app: &AppHandle<R>,
+    operation: UpdaterOperation,
+) -> AppResult<Option<Update>> {
+    let saved_pat = crate::extension_host::private_vault::read_saved_github_pat(app)
+        .await
+        .ok()
+        .flatten();
+
+    if let Some(token) = saved_pat {
+        let manifest = fetch_private_github_manifest(token.as_str())
+            .await
+            .map_err(|error| updater_error(operation, error))?;
+        let updater: Updater = app
+            .updater_builder()
+            .header("Authorization", format!("Bearer {}", token.as_str()))
+            .map_err(|error| updater_error(operation, error))?
+            .header("Accept", "application/octet-stream")
+            .map_err(|error| updater_error(operation, error))?
+            .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
+            .map_err(|error| updater_error(operation, error))?
+            .build()
+            .map_err(|error| updater_error(operation, error))?;
+        return updater
+            .restore_update(manifest)
+            .map_err(|error| updater_error(operation, error));
+    }
+
+    let updater: Updater = app
+        .updater()
+        .map_err(|error| updater_error(operation, error))?;
+    updater
+        .check()
+        .await
+        .map_err(|error| updater_error(operation, error))
+}
 
 #[derive(Clone, Copy)]
 enum UpdaterOperation {
@@ -88,16 +295,8 @@ pub async fn check_for_app_update<R: Runtime>(
 
     match cache.begin_check() {
         CheckTicket::Leader(leader) => {
-            let check_result: AppResult<Option<Update>> = async {
-                let updater: Updater = app
-                    .updater()
-                    .map_err(|error| updater_error(UpdaterOperation::Check, error))?;
-                updater
-                    .check()
-                    .await
-                    .map_err(|error| updater_error(UpdaterOperation::Check, error))
-            }
-            .await;
+            let check_result: AppResult<Option<Update>> =
+                check_update_with_optional_pat(&app, UpdaterOperation::Check).await;
 
             let info_for_caller: AppUpdateInfo;
             let in_flight_payload: InFlightCheckResult;
@@ -160,13 +359,7 @@ pub async fn check_for_app_update<R: Runtime>(
         }
         CheckTicket::Follower(mut rx) => {
             if rx.changed().await.is_err() {
-                let updater = app
-                    .updater()
-                    .map_err(|error| updater_error(UpdaterOperation::Check, error))?;
-                let update = updater
-                    .check()
-                    .await
-                    .map_err(|error| updater_error(UpdaterOperation::Check, error))?;
+                let update = check_update_with_optional_pat(&app, UpdaterOperation::Check).await?;
                 return Ok(match update {
                     Some(u) => AppUpdateInfo {
                         available: true,
@@ -214,21 +407,14 @@ pub async fn download_and_install_app_update<R: Runtime>(
 ) -> AppResult<AppUpdateInstallResult> {
     let update: Update = match cache.take() {
         Some(update) => update,
-        None => {
-            let updater: Updater = app
-                .updater()
-                .map_err(|error| updater_error(UpdaterOperation::Install, error))?;
-            updater
-                .check()
-                .await
-                .map_err(|error| updater_error(UpdaterOperation::Install, error))?
-                .ok_or_else(|| {
-                    AppError::new(
-                        "UPDATER_UPDATE_NOT_AVAILABLE",
-                        "No update is currently available",
-                    )
-                })?
-        }
+        None => check_update_with_optional_pat(&app, UpdaterOperation::Install)
+            .await?
+            .ok_or_else(|| {
+                AppError::new(
+                    "UPDATER_UPDATE_NOT_AVAILABLE",
+                    "No update is currently available",
+                )
+            })?,
     };
 
     let progress_handle: AppHandle<R> = app.clone();
@@ -402,5 +588,28 @@ mod tests {
         );
         assert!(!error.message.contains("secret"));
         assert!(!error.message.contains("https://"));
+    }
+
+    #[test]
+    fn rewrites_manifest_urls_to_github_api_asset_urls() {
+        let mut manifest = serde_json::json!({
+            "version": "1.45.0",
+            "platforms": {
+                "darwin-aarch64": {
+                    "signature": "sig",
+                    "url": "https://github.com/indredK/bench/releases/download/v1.45.0/darwin-aarch64-Bench.app.tar.gz"
+                }
+            }
+        });
+        let assets = vec![GitHubReleaseAsset {
+            name: "darwin-aarch64-Bench.app.tar.gz".to_string(),
+            url: "https://api.github.com/repos/indredK/bench/releases/assets/123456".to_string(),
+        }];
+
+        rewrite_manifest_asset_urls(&mut manifest, &assets).expect("rewrite should succeed");
+        assert_eq!(
+            manifest["platforms"]["darwin-aarch64"]["url"].as_str(),
+            Some("https://api.github.com/repos/indredK/bench/releases/assets/123456")
+        );
     }
 }

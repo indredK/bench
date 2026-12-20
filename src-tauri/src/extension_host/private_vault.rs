@@ -233,11 +233,18 @@ pub async fn resolve_active_market_credentials<R: Runtime>(
         return Ok((None, None));
     }
     let cfg = load_or_init_config(app)?;
-    let app_id = app.config().identifier.clone();
-    let token = tokio::task::spawn_blocking(move || read_pat_blocking(&app_id))
-        .await
-        .map_err(|_| AppError::task_failed("Secure token storage task failed."))??;
+    let token = read_saved_github_pat(app).await?;
     Ok((cfg.registry_url, token))
+}
+
+/// 读取系统钥匙串中已保存的 GitHub PAT（供应用内私有仓库更新器复用，永不向前端暴露明文）。
+pub async fn read_saved_github_pat<R: Runtime>(
+    app: &AppHandle<R>,
+) -> AppResult<Option<Zeroizing<String>>> {
+    let app_id = app.config().identifier.clone();
+    tokio::task::spawn_blocking(move || read_pat_blocking(&app_id))
+        .await
+        .map_err(|_| AppError::task_failed("Secure token storage task failed."))?
 }
 
 async fn build_status<R: Runtime>(
