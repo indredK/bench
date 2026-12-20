@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.43.0](https://github.com/indredK/bench/compare/v1.42.0...v1.43.0) (2026-12-19)
+
+
+### Features
+
+* improve extension installs and installed software notifications ([959aee1](https://github.com/indredK/bench/commit/959aee1b9a1a21f73227011d77fa80a442ca8491))
+* monitor installed apps and make extension installation recoverable ([1227511](https://github.com/indredK/bench/commit/1227511963f8ac5e6b349c32c0c1f23859ff88fc))
+
 ## [1.42.0](https://github.com/indredK/bench/compare/v1.41.0...v1.42.0) (2026-12-13)
 
 
