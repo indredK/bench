@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.45.0](https://github.com/indredK/bench/compare/v1.44.0...v1.45.0) (2026-12-20)
+
+
+### Features
+
+* add media capabilities and mobile plugin container ([1995250](https://github.com/indredK/bench/commit/1995250bf4ccbe6f5d74452eb20ffaea051cfe56))
+* **extension-center:** add in-app command palette, sidecar monitor, and plugin workflow pipe ([2b310da](https://github.com/indredK/bench/commit/2b310da914795e0fe151b408e8cfb8f6960effa0))
+* **extension-center:** add private vault PIN/PAT, embedded panel stage, and managed sidecar host ([c8fec26](https://github.com/indredK/bench/commit/c8fec26d6130cb9870cd8ac62b1d1d6df9c32f52))
+
+
+### Bug Fixes
+
+* **e2e:** mock private vault unlock and upgrade npm & Cargo dependencies ([95b4d03](https://github.com/indredK/bench/commit/95b4d03413f44756b31c85af9cb3bc712a67d1b2))
+
+
+### Performance Improvements
+
+* **ci:** streamline cloud release pipeline and auto-prune rust cache ([f9a75a0](https://github.com/indredK/bench/commit/f9a75a0c462f3f4bd1bb51a47e412556a2be5882))
+
 ## [1.44.0](https://github.com/indredK/bench/compare/v1.43.0...v1.44.0) (2026-12-20)
 
 
