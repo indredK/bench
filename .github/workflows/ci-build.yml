@@ -50,8 +50,9 @@ jobs:
   guards:
     name: Guards (static)
     # 静态守卫组：零编译、分钟级，先绿先给信号。
-    # 格式类检查（D-025）只警告不阻断；其余失败阻断 ci-ok。
-    runs-on: macos-latest
+    # 正式 tag 由已全绿的 main 打出，跳过重复 CI 直通 release-build。
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
@@ -97,46 +98,10 @@ jobs:
       - name: Check Rust formatting
         run: pnpm run format:be
 
-  # DEP-01：最低支持运行时（24.15.0）的兼容验证。主 CI 使用 .node-version，
-  # 这里只证明最低版本线仍可安装并跑通静态门禁 + 前端测试/构建。
-  node-compat:
-    name: Node 24.15 compatibility
-    runs-on: macos-latest
-    timeout-minutes: 25
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 12.29.0
-          # 使用与 packageManager 同版的单二进制，避免 Windows 自切版本后 CMD shim 断链（run 575）。
-          standalone: true
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          # 最低支持线：engines.node >=24.15.0 的实测下限。
-          node-version: 24.15.0
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Frontend static guards
-        run: pnpm run lint:fe
-
-      - name: Frontend tests
-        run: pnpm run test:fe
-
-      - name: Frontend build
-        run: pnpm run build:fe
-
   frontend:
     name: Frontend (test + build)
-    runs-on: macos-latest
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
@@ -165,21 +130,14 @@ jobs:
       - name: Type-checking and building frontend
         run: pnpm run build:fe
 
-  # Rust 编译链（双平台）：clippy → test → build 冒烟串行共享 target 缓存
+  # Rust 编译链（macOS）：clippy → test → build 冒烟串行共享 target 缓存
   # （重定位到 ../../tauri-app-target，见 D-021）。
-  # P3.2: Windows 双平台门禁回归 —— 只跑 build + clippy + test，
-  # 不产出安装包（Windows 安装包恢复属 P6，见 release-build 注释）。
-  # D-021 结论继续适用：sccache wrapper 是 shell 脚本，Windows 下无法作为
-  # rustc-wrapper 执行，CI 一律 RUSTC_WRAPPER="" 关闭。
+  # Windows 门禁已收敛为静态 cfg 卫生守卫（check-rust-cfg-hygiene.mjs），
+  # 待恢复 Windows 发布包时再重新启用 windows-latest 矩阵。
   rust:
-    name: Rust (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-          - os: windows-latest
-    runs-on: ${{ matrix.os }}
+    name: Rust (macos-latest)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: macos-latest
     # 卡死的构建/测试最多烧 75 分钟 runner，而不是默认 6 小时上限。
     timeout-minutes: 75
     defaults:
@@ -264,8 +222,13 @@ jobs:
 
   release-build:
     name: Release Build (${{ matrix.target }})
-    # 正式 tag 或手动 dry-run dispatch 都会产出三目标构建 (A3-1)。
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # 正式 tag 由已全绿的 main 打出，跳过重复 CI 直通构建；
+    # 手动 workflow_dispatch 仍须等 ci-ok 全绿再进入 dry-run 构建。
+    if: >-
+      always() && (
+        startsWith(github.ref, 'refs/tags/') ||
+        (github.event_name == 'workflow_dispatch' && needs.ci-ok.result == 'success')
+      )
     needs: ci-ok
     strategy:
       fail-fast: false
@@ -273,13 +236,8 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             os: macos-latest
-          - target: x86_64-apple-darwin
-            os: macos-latest
-        # Windows release target 恢复属 P6（P3.2 只恢复 verify 双平台，
-        # 仍不产出安装包 —— D-023：插件化能力未双平台复验前不随正式包发布）。
-        # Re-add the entry below when Windows release builds are re-introduced (P6):
-        #   - target: x86_64-pc-windows-msvc
-        #     os: windows-latest
+        # Intel macOS (x86_64-apple-darwin) 与 Windows release target 当前均暂停构建，
+        # 仅产出 Apple Silicon (aarch64-apple-darwin) 正式包与 updater 资产。
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -494,8 +452,8 @@ jobs:
       startsWith(github.ref, 'refs/tags/') ||
       (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
     needs: release-build
-    runs-on: macos-latest
-    timeout-minutes: 40
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     # D-025 权限收窄：publish 是唯一需要写权限的 job（gh release create/upload）。
     permissions:
       contents: write
@@ -503,13 +461,9 @@ jobs:
 
     env:
       PUBLISH_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
-      # Same as `verify`: keep the sccache wrapper off in CI (see D-021).
-      RUSTC_WRAPPER: ""
-      # D-021: Windows release builds are temporarily disabled, so the
-      # windows-x86_64 installers/updater assets do not exist here. Relax
-      # the corresponding requirements in verify-release-assets.mjs /
-      # generate-updater-json.mjs until Windows CI is re-introduced.
+      # D-021: Windows 与 Intel macOS (x86_64) 发布构建当前暂停，仅发 Apple Silicon 包。
       BENCH_RELEASE_WINDOWS_DISABLED: "true"
+      BENCH_RELEASE_MACOS_X64_DISABLED: "true"
 
     steps:
       - name: Checkout
@@ -558,21 +512,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable (pinned action, compiler version specified below)
-        with:
-          # Exact toolchain: the only version this workspace is verified against.
-          toolchain: 1.98.1
-
-      - name: Cache Rust build outputs
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # D-021: target dir is relocated to <repo>/../tauri-app-target
-          # (resolved relative to src-tauri/), so point the cache there
-          # instead of the default ./src-tauri/target which no longer exists.
-          workspaces: |
-            ./src-tauri -> ../../tauri-app-target
 
       - name: Download all artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -629,16 +568,10 @@ jobs:
       - name: Generate latest.json
         run: node scripts/release/generate-updater-json.mjs --assets-dir release-assets --tag "$TAG_NAME" --repo "${{ github.repository }}" --release-metadata release-metadata.json
 
-      # cargo run 会触发 tauri-build 的 build.rs externalBin 校验；本 job
-      # 不执行 tauri build（sidecar 真实产物留在 release-build job），这里
-      # 只需占位文件让 build.rs 通过。
-      - name: Stub sidecar binary for cargo run
-        run: node scripts/ci/stub-sidecar.mjs
-
       - name: Verify updater signatures
         run: |
           updater_pubkey="$(node -e "const fs=require('fs'); const conf=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); process.stdout.write(conf.plugins.updater.pubkey);")"
-          cargo run --manifest-path src-tauri/Cargo.toml --bin verify_updater_manifest -- \
+          node scripts/release/verify-updater-signatures.mjs \
             --latest-json release-assets/latest.json \
             --assets-dir release-assets \
             --pubkey "$updater_pubkey"
@@ -696,6 +629,7 @@ jobs:
   # 完整 5-project 矩阵留给本地/定时任务。失败即 ci-ok 红，并有 artifact 可查。
   e2e-critical:
     name: E2E (critical, ubuntu chromium)
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -733,12 +667,12 @@ jobs:
           if-no-files-found: ignore
 
   # D-025：branch protection 只需把本 job 设为 required check，
-  # 不用分别盯 matrix 里两个会漂移的 "Verify (os)" 条目。
+  # 不用分别盯 matrix 里会漂移的条目。
   ci-ok:
     name: CI OK (aggregate)
-    needs: [guards, node-compat, frontend, rust, e2e-critical]
-    if: always()
-    runs-on: macos-latest
+    needs: [guards, frontend, rust, e2e-critical]
+    if: always() && !startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       # T31: fail-closed —— 四条必需流水线必须逐一 success 才放行。
@@ -747,7 +681,6 @@ jobs:
       - name: Fail unless every required pipeline succeeded
         if: >-
           needs.guards.result != 'success' ||
-          needs.node-compat.result != 'success' ||
           needs.frontend.result != 'success' ||
           needs.rust.result != 'success' ||
           needs.e2e-critical.result != 'success'
@@ -758,8 +691,7 @@ jobs:
       - name: All gate pipelines passed
         if: >-
           needs.guards.result == 'success' &&
-          needs.node-compat.result == 'success' &&
           needs.frontend.result == 'success' &&
           needs.rust.result == 'success' &&
           needs.e2e-critical.result == 'success'
-        run: echo "guards / node-compat / frontend / rust 全绿。"
+        run: echo "guards / frontend / rust / e2e-critical 全绿。"

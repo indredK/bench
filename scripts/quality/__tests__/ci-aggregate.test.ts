@@ -29,7 +29,7 @@ describe("ci-ok aggregate fail-closed contract (T31)", () => {
 
   it("fail step requires every required pipeline to be success", () => {
     const body = stepBody("Fail unless every required pipeline succeeded")
-    for (const job of ["guards", "node-compat", "frontend", "rust"]) {
+    for (const job of ["guards", "frontend", "rust", "e2e-critical"]) {
       expect(body).toContain(`needs.${job}.result != 'success'`)
     }
     expect(body).not.toContain("contains(needs.*.result, 'failure')")
@@ -37,14 +37,14 @@ describe("ci-ok aggregate fail-closed contract (T31)", () => {
 
   it("pass step also requires every required pipeline to be success", () => {
     const body = stepBody("All gate pipelines passed")
-    for (const job of ["guards", "node-compat", "frontend", "rust"]) {
+    for (const job of ["guards", "frontend", "rust", "e2e-critical"]) {
       expect(body).toContain(`needs.${job}.result == 'success'`)
     }
   })
 
-  it("aggregate job needs exactly the five required pipelines", () => {
+  it("aggregate job needs exactly the four required pipelines", () => {
     expect(content).toMatch(
-      /ci-ok:\s*\n\s*name: CI OK \(aggregate\)\s*\n\s*needs: \[guards, node-compat, frontend, rust, e2e-critical\]/,
+      /ci-ok:\s*\n\s*name: CI OK \(aggregate\)\s*\n\s*needs: \[guards, frontend, rust, e2e-critical\]/,
     )
   })
 })

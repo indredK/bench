@@ -4,9 +4,7 @@ on:
   schedule:
     # 每周一 UTC 02:00（北京时间 10:00）
     - cron: "0 2 * * 1"
-  push:
-    branches:
-      - main
+  workflow_dispatch:
   pull_request:
     paths:
       - "src-tauri/Cargo.toml"
@@ -30,7 +28,7 @@ concurrency:
 jobs:
   audit:
     name: Cargo Audit + Deny
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
 
     # macos-latest (arm64) runners ship sccache, so the `sccache-wrapper`

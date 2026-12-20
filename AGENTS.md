@@ -24,6 +24,8 @@
 3. **按下方关键词路由表进 workflow**；**判断不了就停下问人**，不许猜。
 
 > **AI 红线提醒（双平台 cfg 卫生）**：macOS 端**无法交叉编译** Windows 目标（`ring` 等 C 依赖无 MSVC 头），所以“本机编译通过”不能替代跨平台验证。任何对 `src-tauri/src/**/*.rs` 的 `#[cfg(...)]` / 平台分支 / 新增常量 / 新增 `use` 导入绑定 / 新增 `let mut` 的改动，提交前必须 `pnpm run check:be-cfg` 全绿。该门禁已串入 `verify` 与 `.github/workflows/ci-build.yml`，本地不跑就是给 CI 留雷。详见 `docs/how-to/coding-standards.md` §7.4.1。
+>
+> **AI 编译缓存回收规则（防磁盘膨胀）**：Cargo 不会主动回收 `../tauri-app-target/debug/{incremental,deps}` 中的旧 hash 副本，多轮编译或 `cargo update` 后会暴涨数十 GB。`pnpm run build`（经 `postbuild`）与 `pnpm run build:debug` 已自动执行 `pnpm run clean:rust-cache:auto`（保留最新 1 份增量会话与每个 crate 最新副本，即时清理被替代的历史编译产物）；若 AI 仅执行了 `cargo check` / `cargo clippy` / `cargo test` 或升级了 Rust 依赖，任务收尾前也必须执行一次 `pnpm run clean:rust-cache:auto`。
 
 ---
 

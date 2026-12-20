@@ -2,7 +2,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { verifyReleaseAssets, windowsRequirementsEnabled } from "../verify-release-assets.mjs"
+import {
+  macosX64RequirementsEnabled,
+  verifyReleaseAssets,
+  windowsRequirementsEnabled,
+} from "../verify-release-assets.mjs"
 
 const ASSET_NAMES = [
   "darwin-aarch64-Bench.dmg",
@@ -57,6 +61,25 @@ describe("verifyReleaseAssets", () => {
     expect(windowsRequirementsEnabled({ BENCH_RELEASE_WINDOWS_DISABLED: "false" })).toBe(true)
     expect(windowsRequirementsEnabled({ BENCH_RELEASE_WINDOWS_DISABLED: "true" })).toBe(false)
     expect(windowsRequirementsEnabled({ BENCH_RELEASE_WINDOWS_DISABLED: "1" })).toBe(false)
+  })
+
+  it("allows Apple Silicon-only assets when both Windows and Intel macOS are disabled", () => {
+    const names = ASSET_NAMES.filter(
+      (name) => !name.startsWith("windows-") && !name.startsWith("darwin-x86_64-"),
+    )
+    expect(
+      verifyReleaseAssets(createFixture(names), {
+        requireWindows: false,
+        requireMacosX64: false,
+      }),
+    ).toBe(names.length)
+  })
+
+  it("treats BENCH_RELEASE_MACOS_X64_DISABLED as fail-closed by default", () => {
+    expect(macosX64RequirementsEnabled({})).toBe(true)
+    expect(macosX64RequirementsEnabled({ BENCH_RELEASE_MACOS_X64_DISABLED: "false" })).toBe(true)
+    expect(macosX64RequirementsEnabled({ BENCH_RELEASE_MACOS_X64_DISABLED: "true" })).toBe(false)
+    expect(macosX64RequirementsEnabled({ BENCH_RELEASE_MACOS_X64_DISABLED: "1" })).toBe(false)
   })
 
   it("fails closed when the OS signing notice is missing (A3-6)", () => {

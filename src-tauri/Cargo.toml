@@ -130,6 +130,8 @@ debug = false
 [profile.release]
 panic = "abort"
 codegen-units = 16
-lto = true
+# ThinLTO 并行跨核链接，相比 Fat LTO（单核 33 分钟）大幅缩短云端发布编译时间，
+# 同时保持接近的产物体积与运行性能。
+lto = "thin"
 opt-level = "s"
 strip = true

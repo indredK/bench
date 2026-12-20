@@ -24,8 +24,13 @@ export function windowsRequirementsEnabled(env = process.env) {
   return flag !== "true" && flag !== "1"
 }
 
+export function macosX64RequirementsEnabled(env = process.env) {
+  const flag = env.BENCH_RELEASE_MACOS_X64_DISABLED
+  return flag !== "true" && flag !== "1"
+}
+
 /**
- * 聚合三目标 updater manifest 为 latest.json (A3-5: 抽为可测函数, CLI 入口
+ * 聚合目标 updater manifest 为 latest.json (A3-5: 抽为可测函数, CLI 入口
  * 仅在直接执行时运行)。
  *
  * @param {object} params
@@ -34,6 +39,7 @@ export function windowsRequirementsEnabled(env = process.env) {
  * @param {string} params.repo
  * @param {{ body?: string, publishedAt?: string }} params.releaseMetadata
  * @param {boolean} [params.requireWindows=true] D-021: Windows CI 暂停时传 false。
+ * @param {boolean} [params.requireMacosX64=true] 仅发 Apple Silicon 包时传 false。
  * @returns {{ version: string, notes: string, pub_date: string, platforms: Record<string, { signature: string, url: string }> }}
  */
 export function generateUpdaterJson({
@@ -42,6 +48,7 @@ export function generateUpdaterJson({
   repo,
   releaseMetadata,
   requireWindows = true,
+  requireMacosX64 = true,
 }) {
   if (!assetsDir || !tag || !repo || !releaseMetadata) {
     throw new Error("Usage: generateUpdaterJson({ assetsDir, tag, repo, releaseMetadata })")
@@ -86,9 +93,11 @@ export function generateUpdaterJson({
     }
   }
 
-  const required = requireWindows
-    ? requiredPlatforms
-    : requiredPlatforms.filter((platform) => platform !== "windows-x86_64")
+  const required = requiredPlatforms.filter((platform) => {
+    if (!requireWindows && platform === "windows-x86_64") return false
+    if (!requireMacosX64 && platform === "darwin-x86_64") return false
+    return true
+  })
   const missingPlatforms = required.filter((platform) => !platforms[platform])
   if (missingPlatforms.length > 0) {
     throw new Error(
@@ -128,6 +137,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     repo,
     releaseMetadata,
     requireWindows: windowsRequirementsEnabled(),
+    requireMacosX64: macosX64RequirementsEnabled(),
   })
   console.log(`generated ${path.join(assetsDir, "latest.json")}`)
 }
