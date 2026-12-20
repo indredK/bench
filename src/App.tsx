@@ -16,6 +16,7 @@ import { useMenuEvent, useInitMenuEvents } from "@/hooks/useMenuEvents"
 import { useNavigationLayout } from "@/hooks/useNavigationLayout"
 import { AboutDialog } from "@/components/common/AboutDialog"
 import { CloseBehaviorDialog } from "@/components/common/CloseBehaviorDialog"
+import { InAppCommandPalette } from "@/components/common/InAppCommandPalette"
 import { SettingsDialog } from "@/components/common/SettingsDialog"
 import { UpdateDialog } from "@/components/common/UpdateDialog"
 import { UpdateStatusChip } from "@/components/common/UpdateStatusChip"
@@ -245,6 +246,7 @@ function App() {
     <>
       <Router hook={useHashLocation}>
         <AuthProxyNavigationListener />
+        <InAppCommandPalette />
         <GlobalContextMenu className="app-root bg-background flex h-screen overflow-hidden">
           <div className="flex flex-1 flex-col overflow-hidden">
             <CustomTitlebar />

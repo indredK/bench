@@ -1,9 +1,10 @@
-//! 受控插件本地 Sidecar 服务托管（供重后端插件如智能家居/本地网关使用）。
+//! 受控插件本地 Sidecar 服务托管、资源监控与插件间管道总线（Workflow Pipe）。
 //!
 //! 安全边界：
 //! - 只能启动插件产物目录内 `service.json` 声明的入口文件，校验规范路径防穿越；
 //! - 仅绑定 `127.0.0.1` 回环端口，自动将插件私有数据目录通过 `BENCH_EXT_DATA_DIR` 注入；
-//! - 插件只能管理自身 `ext-<id>` 对应的服务；卸载/禁用/宿主退出时自动回收子进程。
+//! - 插件只能管理自身 `ext-<id>` 对应的服务；卸载/禁用/宿主退出时自动回收子进程；
+//! - 插件间管道消息按目标插件 ID 隔离存储，消费端强绑定调用方 `ext-<id>`。
 
 use std::{
     collections::HashMap,
@@ -12,10 +13,13 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Mutex, OnceLock},
+    time::Instant,
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Runtime};
+use serde_json::Value;
+use sysinfo::{Pid, ProcessesToUpdate, System};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::error::{AppError, AppResult};
 
@@ -25,6 +29,8 @@ use super::{
 };
 
 const SERVICE_MANIFEST_FILE: &str = "service.json";
+const PIPE_DIR_NAME: &str = "extension-pipe";
+const PIPE_EVENT_NAME: &str = "bench://ext-pipe";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,10 +58,33 @@ pub struct ExtensionServiceStatus {
     pub health_path: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarResourceSnapshot {
+    pub extension_id: String,
+    pub pid: u32,
+    pub port: u16,
+    pub memory_kb: u64,
+    pub cpu_percent: f32,
+    pub uptime_secs: u64,
+    pub base_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionPipeMessage {
+    pub from_extension_id: String,
+    pub target_extension_id: String,
+    pub action: String,
+    pub payload: Value,
+    pub timestamp_ms: i64,
+}
+
 struct RunningService {
     child: Child,
     port: u16,
     health_path: Option<String>,
+    started_at: Instant,
 }
 
 static SERVICES: OnceLock<Mutex<HashMap<String, RunningService>>> = OnceLock::new();
@@ -91,6 +120,21 @@ fn resolve_extension_data_dir<R: Runtime>(
     fs::create_dir_all(&dir)
         .map_err(|e| AppError::io(format!("create extension data dir: {e}")))?;
     Ok(dir)
+}
+
+fn pipe_file_path<R: Runtime>(app: &AppHandle<R>, extension_id: &str) -> AppResult<PathBuf> {
+    if !is_valid_extension_id(extension_id) {
+        return Err(AppError::invalid_input(format!(
+            "invalid extension id `{extension_id}`"
+        )));
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::internal(format!("resolve app data dir failed: {e}")))?
+        .join(PIPE_DIR_NAME);
+    fs::create_dir_all(&dir).map_err(|e| AppError::io(format!("create pipe dir: {e}")))?;
+    Ok(dir.join(format!("{extension_id}.json")))
 }
 
 fn validate_entry_path(ext_dir: &Path, entry: &str) -> AppResult<PathBuf> {
@@ -130,7 +174,9 @@ fn caller_extension_id(label: &str) -> AppResult<String> {
         .strip_prefix(EXT_WINDOW_PREFIX)
         .map(str::to_string)
         .ok_or_else(|| {
-            AppError::invalid_input("ext_service commands are only available to extension views")
+            AppError::invalid_input(
+                "ext_service/pipe commands are only available to extension views",
+            )
         })
 }
 
@@ -232,6 +278,7 @@ pub fn ext_service_start(
             child,
             port: chosen_port,
             health_path: health_path.clone(),
+            started_at: Instant::now(),
         },
     );
     Ok(ExtensionServiceStatus {
@@ -267,6 +314,112 @@ pub fn ext_service_status(webview: tauri::Webview) -> AppResult<ExtensionService
         .lock()
         .map_err(|_| AppError::internal("service registry lock poisoned"))?;
     Ok(status_from_map(&mut map, &extension_id))
+}
+
+/// 宿主监控面板：列出全部运行中 Sidecar 的 PID、端口、内存与 CPU 占用（仅主窗口可调）。
+#[tauri::command]
+pub fn ext_services_list_all() -> AppResult<Vec<SidecarResourceSnapshot>> {
+    let mut map = registry()
+        .lock()
+        .map_err(|_| AppError::internal("service registry lock poisoned"))?;
+
+    let mut exited = Vec::new();
+    let mut active_pids = Vec::new();
+    for (id, svc) in map.iter_mut() {
+        match svc.child.try_wait() {
+            Ok(None) => active_pids.push(Pid::from_u32(svc.child.id())),
+            _ => exited.push(id.clone()),
+        }
+    }
+    for id in exited {
+        map.remove(&id);
+    }
+
+    let mut sys =
+        System::new().map_err(|e| AppError::internal(format!("init sysinfo failed: {e}")))?;
+    if !active_pids.is_empty() {
+        sys.refresh_processes(ProcessesToUpdate::Some(&active_pids), true);
+    }
+
+    let mut list = Vec::new();
+    for (id, svc) in map.iter() {
+        let pid_u32 = svc.child.id();
+        let proc_info = sys.process(Pid::from_u32(pid_u32));
+        let memory_kb = proc_info.map(|p| p.memory() / 1024).unwrap_or(0);
+        let cpu_percent = proc_info.map(|p| p.cpu_usage()).unwrap_or(0.0);
+        list.push(SidecarResourceSnapshot {
+            extension_id: id.clone(),
+            pid: pid_u32,
+            port: svc.port,
+            memory_kb,
+            cpu_percent,
+            uptime_secs: svc.started_at.elapsed().as_secs(),
+            base_url: format!("http://127.0.0.1:{}", svc.port),
+        });
+    }
+    list.sort_by(|a, b| a.extension_id.cmp(&b.extension_id));
+    Ok(list)
+}
+
+/// 宿主监控面板：按插件 ID 停止指定 Sidecar（仅主窗口可调）。
+#[tauri::command]
+pub fn ext_service_stop_host(extension_id: String) -> AppResult<()> {
+    if !is_valid_extension_id(&extension_id) {
+        return Err(AppError::invalid_input(format!(
+            "invalid extension id `{extension_id}`"
+        )));
+    }
+    stop_service_by_id(&extension_id);
+    Ok(())
+}
+
+/// 插件间数据管道投递（例如视频下载完成后向本地转写插件投递文件路径）。
+#[tauri::command]
+pub fn ext_pipe_send(
+    webview: tauri::Webview,
+    target_extension_id: String,
+    action: String,
+    payload: Value,
+) -> AppResult<()> {
+    let from_extension_id = caller_extension_id(webview.label())?;
+    if !is_valid_extension_id(&target_extension_id) {
+        return Err(AppError::invalid_input(format!(
+            "invalid target extension id `{target_extension_id}`"
+        )));
+    }
+    let trimmed_action = action.trim();
+    if trimmed_action.is_empty() || trimmed_action.len() > 64 {
+        return Err(AppError::invalid_input("invalid pipe action"));
+    }
+    let msg = ExtensionPipeMessage {
+        from_extension_id,
+        target_extension_id: target_extension_id.clone(),
+        action: trimmed_action.to_string(),
+        payload,
+        timestamp_ms: chrono::Utc::now().timestamp_millis(),
+    };
+    let path = pipe_file_path(webview.app_handle(), &target_extension_id)?;
+    let text = serde_json::to_string_pretty(&msg)
+        .map_err(|e| AppError::internal(format!("serialize pipe message: {e}")))?;
+    fs::write(&path, text).map_err(|e| AppError::io(format!("write pipe message: {e}")))?;
+    let _ = webview.app_handle().emit(PIPE_EVENT_NAME, &msg);
+    Ok(())
+}
+
+/// 插件消费投递给自身的管道消息（读后即焚，强绑定调用方插件 ID）。
+#[tauri::command]
+pub fn ext_pipe_consume(webview: tauri::Webview) -> AppResult<Option<ExtensionPipeMessage>> {
+    let extension_id = caller_extension_id(webview.label())?;
+    let path = pipe_file_path(webview.app_handle(), &extension_id)?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text =
+        fs::read_to_string(&path).map_err(|e| AppError::io(format!("read pipe message: {e}")))?;
+    let _ = fs::remove_file(&path);
+    let msg: ExtensionPipeMessage = serde_json::from_str(&text)
+        .map_err(|e| AppError::invalid_input(format!("invalid pipe message: {e}")))?;
+    Ok(Some(msg))
 }
 
 /// 按插件 ID 终止托管服务（卸载/禁用/关闭插件时调用）。

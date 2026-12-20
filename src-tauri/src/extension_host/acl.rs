@@ -35,6 +35,9 @@ pub const EXTENSION_ALLOWED_COMMANDS: &[&str] = &[
     "ext_service_start",
     "ext_service_stop",
     "ext_service_status",
+    // 插件间数据管道总线
+    "ext_pipe_send",
+    "ext_pipe_consume",
     "media_download",
     "media_transcribe",
     "media_cancel",

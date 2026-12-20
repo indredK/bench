@@ -14,6 +14,7 @@ import type {
 import type {
   EmbeddedBounds,
   ExtensionDiagnostics,
+  ExtensionPipeMessage,
   ExtensionServiceStatus,
   ExtensionSummary,
   HostCapability,
@@ -21,6 +22,7 @@ import type {
   MarketListing,
   NativeAppMarketItem,
   PrivateVaultStatus,
+  SidecarResourceSnapshot,
 } from "@/lib/tauri/types/extension-center"
 import type {
   BrowserExtensionExport,
@@ -1013,6 +1015,19 @@ export const TAURI_COMMAND_CONTRACTS = {
   ),
   ext_service_stop: defineTauriCommand<undefined, ExtensionServiceStatus>()("ext_service_stop"),
   ext_service_status: defineTauriCommand<undefined, ExtensionServiceStatus>()("ext_service_status"),
+  ext_services_list_all: defineTauriCommand<undefined, SidecarResourceSnapshot[]>()(
+    "ext_services_list_all",
+  ),
+  ext_service_stop_host: defineTauriCommand<{ extensionId: string }, void>()(
+    "ext_service_stop_host",
+  ),
+  ext_pipe_send: defineTauriCommand<
+    { targetExtensionId: string; action: string; payload: unknown },
+    void
+  >()("ext_pipe_send"),
+  ext_pipe_consume: defineTauriCommand<undefined, ExtensionPipeMessage | null>()(
+    "ext_pipe_consume",
+  ),
   // 私有插件市场源与本地 PIN 锁（宿主窗口专用）
   ext_private_vault_status: defineTauriCommand<undefined, PrivateVaultStatus>()(
     "ext_private_vault_status",
@@ -1454,6 +1469,10 @@ export const TAURI_COMMANDS = {
     serviceStart: commandName("ext_service_start"),
     serviceStop: commandName("ext_service_stop"),
     serviceStatus: commandName("ext_service_status"),
+    servicesListAll: commandName("ext_services_list_all"),
+    serviceStopHost: commandName("ext_service_stop_host"),
+    pipeSend: commandName("ext_pipe_send"),
+    pipeConsume: commandName("ext_pipe_consume"),
     privateVaultStatus: commandName("ext_private_vault_status"),
     privateVaultUnlock: commandName("ext_private_vault_unlock"),
     privateVaultLock: commandName("ext_private_vault_lock"),
@@ -1857,6 +1876,10 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_service_start: ["port"],
   ext_service_stop: [],
   ext_service_status: [],
+  ext_services_list_all: [],
+  ext_service_stop_host: ["extensionId"],
+  ext_pipe_send: ["targetExtensionId", "action", "payload"],
+  ext_pipe_consume: [],
   ext_private_vault_status: [],
   ext_private_vault_unlock: ["pin"],
   ext_private_vault_lock: [],

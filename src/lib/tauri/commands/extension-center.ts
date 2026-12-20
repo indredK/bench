@@ -6,6 +6,7 @@ import { invokeTauriCommand } from "@/lib/tauri/invoke"
 import type {
   EmbeddedBounds,
   ExtensionDiagnostics,
+  ExtensionPipeMessage,
   ExtensionServiceStatus,
   ExtensionSummary,
   HostCapability,
@@ -13,6 +14,7 @@ import type {
   MarketListing,
   NativeAppMarketItem,
   PrivateVaultStatus,
+  SidecarResourceSnapshot,
 } from "@/lib/tauri/types/extension-center"
 import type { OperationResult } from "@/lib/tauri/types/app-manager"
 
@@ -72,6 +74,14 @@ export function changePrivateVaultPin(
     currentPin,
     newPin,
   })
+}
+
+export function listRunningExtensionServices(): Promise<SidecarResourceSnapshot[]> {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.servicesListAll)
+}
+
+export function stopHostExtensionService(extensionId: string): Promise<void> {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.serviceStopHost, { extensionId })
 }
 
 export function setExtensionEnabled(extensionId: string, enabled: boolean) {
@@ -151,6 +161,7 @@ export function getExtensionCapabilities(): Promise<HostCapability> {
 export type {
   EmbeddedBounds,
   ExtensionSummary,
+  ExtensionPipeMessage,
   ExtensionServiceStatus,
   MarketListing,
   MarketInstallPreview,
@@ -158,4 +169,5 @@ export type {
   HostCapability,
   NativeAppMarketItem,
   PrivateVaultStatus,
+  SidecarResourceSnapshot,
 }

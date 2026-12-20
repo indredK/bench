@@ -119,3 +119,23 @@ export interface ExtensionServiceStatus {
   baseUrl: string | null
   healthPath: string | null
 }
+
+/** 宿主 Sidecar 资源监控快照。 */
+export interface SidecarResourceSnapshot {
+  extensionId: string
+  pid: number
+  port: number
+  memoryKb: number
+  cpuPercent: number
+  uptimeSecs: number
+  baseUrl: string
+}
+
+/** 插件间数据管道消息。 */
+export interface ExtensionPipeMessage {
+  fromExtensionId: string
+  targetExtensionId: string
+  action: string
+  payload: unknown
+  timestampMs: number
+}

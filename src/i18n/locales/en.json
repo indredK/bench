@@ -2676,7 +2676,19 @@
       "hint": "Extension audit log and runtime errors (last 200 entries)",
       "audit": "Audit log ext-audit.log",
       "runtime": "Runtime diagnostics ext-diagnostics.jsonl",
-      "empty": "No records"
+      "empty": "No records",
+      "sidecarsTitle": "Running Managed Local Services (Sidecar)",
+      "sidecarsEmpty": "No plugin sidecar services are running",
+      "sidecarStop": "Stop",
+      "sidecarStopped": "Stopped local service",
+      "sidecarMetrics": "PID {{pid}} · :{{port}} · {{mem}} MB · CPU {{cpu}}% · {{uptime}}s"
+    },
+    "palette": {
+      "title": "Bench Quick Switcher",
+      "placeholder": "Search built-in modules or installed plugins (in-app only, ⌘K)",
+      "empty": "No matching items",
+      "groupFeatures": "Built-in Modules",
+      "groupExtensions": "Installed Plugins"
     },
     "vault": {
       "lockedTitle": "Extension Center Locked",

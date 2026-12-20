@@ -2676,7 +2676,19 @@
       "hint": "插件审计日志与运行时错误（最近 200 条）",
       "audit": "审计日志 ext-audit.log",
       "runtime": "运行时诊断 ext-diagnostics.jsonl",
-      "empty": "暂无记录"
+      "empty": "暂无记录",
+      "sidecarsTitle": "运行中的受控本地服务（Sidecar）",
+      "sidecarsEmpty": "当前没有运行中的插件本地服务",
+      "sidecarStop": "停止服务",
+      "sidecarStopped": "已停止本地服务",
+      "sidecarMetrics": "PID {{pid}} · 端口 {{port}} · {{mem}} MB · CPU {{cpu}}% · {{uptime}} 秒"
+    },
+    "palette": {
+      "title": "Bench 窗口内快捷切换",
+      "placeholder": "搜索内置功能或已安装插件（仅窗口内生效，⌘K）",
+      "empty": "未找到匹配项",
+      "groupFeatures": "内置模块",
+      "groupExtensions": "已安装插件"
     },
     "vault": {
       "lockedTitle": "插件中心已锁定",
