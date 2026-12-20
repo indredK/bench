@@ -1,25 +1,35 @@
 import { CatalogToolbar, CatalogEmpty, useCatalogFilter } from "@/components/common/CatalogToolbar"
 import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
- * Extension Center / 插件中心: 只管 Bench 插件的生命周期（安装 · 更新 · 启停 · 卸载 · 诊断）.
+ * Extension Center / 插件中心: 只管 Bench 插件的生命周期（安装 · 更新 · 启停 · 卸载 · 诊断 · 私有源解锁 · 主面板内嵌运行）.
  *
  * 浏览器扩展 / MCP / 原生应用属于「跨端接入」模块，不在这里。
  */
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Loader2, RefreshCw } from "lucide-react"
+import { KeyRound, Loader2, Lock, RefreshCw } from "lucide-react"
 
 import { DestructiveConfirmDialog } from "@/components/common/DestructiveConfirmDialog"
 import { PageBody, PageHeader, PageShell, PageTabs } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
 import { useExtensionCenterController } from "@/features/extension-center/hooks/useExtensionCenterController"
 import { useMarketController } from "@/features/extension-center/hooks/useMarketController"
+import { usePrivateVaultController } from "@/features/extension-center/hooks/usePrivateVaultController"
 import { selectMetadata, useResolvedLocale } from "@/features/extension-center/lib/metadata"
 import { findAvailableUpdates, marketAction } from "@/features/extension-center/lib/versions"
 import { DiagnosticsPanel } from "@/features/extension-center/components/DiagnosticsPanel"
+import { EmbeddedExtensionStage } from "@/features/extension-center/components/EmbeddedExtensionStage"
 import { InstallConfirmDialog } from "@/features/extension-center/components/InstallConfirmDialog"
 import { InstalledPanel } from "@/features/extension-center/components/InstalledPanel"
 import { MarketPanel } from "@/features/extension-center/components/MarketPanel"
+import {
+  PrivateVaultLockScreen,
+  PrivateVaultSettingsDialog,
+} from "@/features/extension-center/components/PrivateVaultGate"
+import {
+  closeEmbeddedExtension,
+  hideAllEmbeddedExtensions,
+} from "@/lib/tauri/commands/extension-center"
 import type { ExtensionSummary } from "@/lib/tauri/types/extension-center"
 
 type TabKey = "installed" | "market" | "diagnostics"
@@ -27,6 +37,7 @@ type TabKey = "installed" | "market" | "diagnostics"
 export default function ExtensionCenterPage() {
   const { t } = useTranslation()
   const locale = useResolvedLocale()
+  const vault = usePrivateVaultController()
   const { items, loading, error, busyIds, refresh, open, toggleEnabled, uninstall } =
     useExtensionCenterController()
   const {
@@ -42,11 +53,64 @@ export default function ExtensionCenterPage() {
   } = useMarketController()
   const [uninstallTarget, setUninstallTarget] = useState<ExtensionSummary | null>(null)
   const [tab, setTab] = useState<TabKey>("installed")
+  const [vaultSettingsOpen, setVaultSettingsOpen] = useState(false)
+  const [openEmbeddedIds, setOpenEmbeddedIds] = useState<string[]>([])
+  const [activeEmbeddedId, setActiveEmbeddedId] = useState<string | null>(null)
 
-  // 进页面就静默拉一次市场目录：「已安装」里的可更新提示依赖它；失败只在「市场」标签展示。
+  const unlocked = Boolean(vault.status?.unlocked)
+
+  // 解锁后静默拉一次市场目录；锁定或离开页面时隐藏所有嵌入式子 Webview 防止遮挡主界面。
   useEffect(() => {
-    void refreshMarket()
-  }, [refreshMarket])
+    if (unlocked) {
+      void refreshMarket()
+    } else {
+      setActiveEmbeddedId(null)
+      void hideAllEmbeddedExtensions()
+    }
+  }, [unlocked, refreshMarket])
+
+  useEffect(() => {
+    if (!activeEmbeddedId) {
+      void hideAllEmbeddedExtensions()
+    }
+  }, [activeEmbeddedId])
+
+  useEffect(() => {
+    return () => {
+      void hideAllEmbeddedExtensions()
+    }
+  }, [])
+
+  const openEmbeddedTabs = useMemo(
+    () =>
+      openEmbeddedIds
+        .map((id) => items.find((item) => item.id === id))
+        .filter((item): item is ExtensionSummary => Boolean(item)),
+    [openEmbeddedIds, items],
+  )
+
+  const handleOpenInPanel = useCallback((id: string) => {
+    setOpenEmbeddedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+    setActiveEmbeddedId(id)
+  }, [])
+
+  const handleCloseEmbeddedTab = useCallback((id: string) => {
+    void closeEmbeddedExtension(id)
+    setOpenEmbeddedIds((prev) => {
+      const next = prev.filter((item) => item !== id)
+      setActiveEmbeddedId((current) => (current === id ? (next[next.length - 1] ?? null) : current))
+      return next
+    })
+  }, [])
+
+  const handlePopOutEmbedded = useCallback(
+    (id: string) => {
+      setOpenEmbeddedIds((prev) => prev.filter((item) => item !== id))
+      setActiveEmbeddedId((current) => (current === id ? null : current))
+      void open(id)
+    },
+    [open],
+  )
 
   const installedVersions = useMemo(
     () => Object.fromEntries(items.map((item) => [item.id, item.version])),
@@ -96,6 +160,40 @@ export default function ExtensionCenterPage() {
     void refreshMarket()
   }
 
+  if (vault.loading && !vault.status) {
+    return (
+      <PageShell>
+        <div className="text-muted-foreground flex h-full items-center justify-center gap-2 text-sm">
+          <Loader2 size={16} className="animate-spin" />
+          {t("extensionCenter.loading")}
+        </div>
+      </PageShell>
+    )
+  }
+
+  if (!unlocked) {
+    return (
+      <PageShell>
+        <PrivateVaultLockScreen busy={vault.busy} onUnlock={vault.unlock} />
+      </PageShell>
+    )
+  }
+
+  if (activeEmbeddedId && openEmbeddedTabs.some((item) => item.id === activeEmbeddedId)) {
+    return (
+      <PageShell>
+        <EmbeddedExtensionStage
+          openTabs={openEmbeddedTabs}
+          activeId={activeEmbeddedId}
+          onSelectTab={setActiveEmbeddedId}
+          onCloseTab={handleCloseEmbeddedTab}
+          onPopOut={handlePopOutEmbedded}
+          onBack={() => setActiveEmbeddedId(null)}
+        />
+      </PageShell>
+    )
+  }
+
   return (
     <PageShell>
       <PageHeader
@@ -114,21 +212,41 @@ export default function ExtensionCenterPage() {
           />
         }
         actions={
-          tab === "diagnostics" ? null : (
+          <div className="flex items-center gap-1.5">
+            {tab !== "diagnostics" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRefresh}
+                disabled={refreshing || busyIds.length > 0}
+              >
+                {refreshing ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <RefreshCw size={14} />
+                )}
+                {t("extensionCenter.refresh")}
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"
-              onClick={handleRefresh}
-              disabled={refreshing || busyIds.length > 0}
+              onClick={() => setVaultSettingsOpen(true)}
+              disabled={vault.busy}
             >
-              {refreshing ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <RefreshCw size={14} />
-              )}
-              {t("extensionCenter.refresh")}
+              <KeyRound size={14} />
+              {t("extensionCenter.vault.settings")}
             </Button>
-          )
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void vault.lock()}
+              disabled={vault.busy}
+            >
+              <Lock size={14} />
+              {t("extensionCenter.vault.lock")}
+            </Button>
+          </div>
         }
       />
 
@@ -159,7 +277,7 @@ export default function ExtensionCenterPage() {
                 onBrowse={() => setTab("market")}
                 updating={(id, version) => busyIds.includes(`${id}@${version}`)}
                 onRefresh={() => void refresh()}
-                onOpen={(id) => void open(id)}
+                onOpen={handleOpenInPanel}
                 onToggleEnabled={(item) => void toggleEnabled(item)}
                 onUpdate={(id, version) => void prepareInstall(id, version)}
                 onUninstall={setUninstallTarget}
@@ -173,7 +291,7 @@ export default function ExtensionCenterPage() {
                 busyIds={busyIds}
                 installedVersions={installedVersions}
                 installed={items}
-                onOpen={open}
+                onOpen={handleOpenInPanel}
                 onUninstall={setUninstallTarget}
                 blocked={refreshing || Boolean(error) || busyIds.length > 0 || !!pendingPreview}
                 onRefresh={handleRefresh}
@@ -184,6 +302,21 @@ export default function ExtensionCenterPage() {
           </>
         )}
       </PageBody>
+
+      {vault.status && (
+        <PrivateVaultSettingsDialog
+          open={vaultSettingsOpen}
+          status={vault.status}
+          busy={vault.busy}
+          onOpenChange={setVaultSettingsOpen}
+          onSaveConfig={async (params) => {
+            const ok = await vault.configure(params)
+            if (ok) void refreshMarket()
+            return ok
+          }}
+          onChangePin={vault.changePin}
+        />
+      )}
 
       <InstallConfirmDialog
         preview={pendingPreview}
@@ -215,7 +348,11 @@ export default function ExtensionCenterPage() {
         cancelLabel={t("extensionCenter.cancel")}
         loading={uninstallTarget !== null && busyIds.includes(uninstallTarget.id)}
         onConfirm={async () => {
-          if (uninstallTarget && !(await uninstall(uninstallTarget))) return
+          if (uninstallTarget) {
+            if (!(await uninstall(uninstallTarget))) return
+            setOpenEmbeddedIds((prev) => prev.filter((id) => id !== uninstallTarget.id))
+            setActiveEmbeddedId((current) => (current === uninstallTarget.id ? null : current))
+          }
           setUninstallTarget(null)
         }}
       />

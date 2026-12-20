@@ -12,12 +12,17 @@ import type {
   UpdateScanReport,
 } from "@/lib/tauri/types/app-manager"
 import type {
+  EmbeddedBounds,
   ExtensionDiagnostics,
+  ExtensionPipeMessage,
+  ExtensionServiceStatus,
   ExtensionSummary,
   HostCapability,
   MarketInstallPreview,
   MarketListing,
   NativeAppMarketItem,
+  PrivateVaultStatus,
+  SidecarResourceSnapshot,
 } from "@/lib/tauri/types/extension-center"
 import type {
   BrowserExtensionExport,
@@ -785,6 +790,13 @@ export const TAURI_COMMAND_CONTRACTS = {
   get_cleanup_records: defineTauriCommand<undefined, CleanupRecord[]>()("get_cleanup_records"),
   add_cleanup_record: defineTauriCommand<{ record: CleanupRecord }, void>()("add_cleanup_record"),
   // photo triage
+  media_download: defineTauriCommand<{ links: string[]; quality: "best" | "compact" }, string[]>()(
+    "media_download",
+  ),
+  media_transcribe: defineTauriCommand<{ language: "zh" | "en" | "auto" }, string>()(
+    "media_transcribe",
+  ),
+  media_cancel: defineTauriCommand<undefined, void>()("media_cancel"),
   photo_triage_scan: defineTauriCommand<{ src: string }, ScanStartResult>()("photo_triage_scan"),
   photo_triage_scan_status: defineTauriCommand<undefined, ScanStatus>()("photo_triage_scan_status"),
   photo_triage_list_recent: defineTauriCommand<undefined, RecentAlbum[]>()(
@@ -980,6 +992,15 @@ export const TAURI_COMMAND_CONTRACTS = {
   ext_poc_report: defineTauriCommand<{ payload: unknown }, void>()("ext_poc_report"),
   ext_list_installed: defineTauriCommand<undefined, ExtensionSummary[]>()("ext_list_installed"),
   ext_open: defineTauriCommand<{ extensionId: string; locale?: string }, string>()("ext_open"),
+  ext_open_embedded: defineTauriCommand<
+    { extensionId: string; locale?: string; bounds: EmbeddedBounds },
+    string
+  >()("ext_open_embedded"),
+  ext_embed_set_bounds: defineTauriCommand<{ extensionId: string; bounds: EmbeddedBounds }, void>()(
+    "ext_embed_set_bounds",
+  ),
+  ext_embed_hide_all: defineTauriCommand<undefined, void>()("ext_embed_hide_all"),
+  ext_embed_close: defineTauriCommand<{ extensionId: string }, void>()("ext_embed_close"),
   ext_set_enabled: defineTauriCommand<{ extensionId: string; enabled: boolean }, boolean>()(
     "ext_set_enabled",
   ),
@@ -988,6 +1009,43 @@ export const TAURI_COMMAND_CONTRACTS = {
   ext_data_dir: defineTauriCommand<undefined, string>()("ext_data_dir"),
   // P5：能力面自助发现（返回 EXTENSION_ALLOWED_COMMANDS 快照，spec §9.4）
   ext_capabilities: defineTauriCommand<undefined, HostCapability>()("ext_capabilities"),
+  // 受控插件本地 Sidecar 服务托管
+  ext_service_start: defineTauriCommand<{ port?: number }, ExtensionServiceStatus>()(
+    "ext_service_start",
+  ),
+  ext_service_stop: defineTauriCommand<undefined, ExtensionServiceStatus>()("ext_service_stop"),
+  ext_service_status: defineTauriCommand<undefined, ExtensionServiceStatus>()("ext_service_status"),
+  ext_services_list_all: defineTauriCommand<undefined, SidecarResourceSnapshot[]>()(
+    "ext_services_list_all",
+  ),
+  ext_service_stop_host: defineTauriCommand<{ extensionId: string }, void>()(
+    "ext_service_stop_host",
+  ),
+  ext_pipe_send: defineTauriCommand<
+    { targetExtensionId: string; action: string; payload: unknown },
+    void
+  >()("ext_pipe_send"),
+  ext_pipe_consume: defineTauriCommand<undefined, ExtensionPipeMessage | null>()(
+    "ext_pipe_consume",
+  ),
+  // 私有插件市场源与本地 PIN 锁（宿主窗口专用）
+  ext_private_vault_status: defineTauriCommand<undefined, PrivateVaultStatus>()(
+    "ext_private_vault_status",
+  ),
+  ext_private_vault_unlock: defineTauriCommand<{ pin: string }, PrivateVaultStatus>()(
+    "ext_private_vault_unlock",
+  ),
+  ext_private_vault_lock: defineTauriCommand<undefined, PrivateVaultStatus>()(
+    "ext_private_vault_lock",
+  ),
+  ext_private_vault_configure: defineTauriCommand<
+    { registryUrl?: string; token?: string; clearTokenFlag?: boolean },
+    PrivateVaultStatus
+  >()("ext_private_vault_configure"),
+  ext_private_vault_change_pin: defineTauriCommand<
+    { currentPin: string; newPin: string },
+    PrivateVaultStatus
+  >()("ext_private_vault_change_pin"),
   // P4 market（宿主窗口专用，未进 ext 网关白名单）
   ext_market_list: defineTauriCommand<undefined, MarketListing>()("ext_market_list"),
   ext_market_prepare: defineTauriCommand<
@@ -1372,6 +1430,11 @@ export const TAURI_COMMANDS = {
     getCleanupRecords: commandName("get_cleanup_records"),
     addCleanupRecord: commandName("add_cleanup_record"),
   },
+  media: {
+    download: commandName("media_download"),
+    transcribe: commandName("media_transcribe"),
+    cancel: commandName("media_cancel"),
+  },
   photoTriage: {
     scan: commandName("photo_triage_scan"),
     scanStatus: commandName("photo_triage_scan_status"),
@@ -1395,10 +1458,26 @@ export const TAURI_COMMANDS = {
     reportPoc: commandName("ext_poc_report"),
     listInstalled: commandName("ext_list_installed"),
     open: commandName("ext_open"),
+    openEmbedded: commandName("ext_open_embedded"),
+    embedSetBounds: commandName("ext_embed_set_bounds"),
+    embedHideAll: commandName("ext_embed_hide_all"),
+    embedClose: commandName("ext_embed_close"),
     setEnabled: commandName("ext_set_enabled"),
     uninstall: commandName("ext_uninstall"),
     dataDir: commandName("ext_data_dir"),
     capabilities: commandName("ext_capabilities"),
+    serviceStart: commandName("ext_service_start"),
+    serviceStop: commandName("ext_service_stop"),
+    serviceStatus: commandName("ext_service_status"),
+    servicesListAll: commandName("ext_services_list_all"),
+    serviceStopHost: commandName("ext_service_stop_host"),
+    pipeSend: commandName("ext_pipe_send"),
+    pipeConsume: commandName("ext_pipe_consume"),
+    privateVaultStatus: commandName("ext_private_vault_status"),
+    privateVaultUnlock: commandName("ext_private_vault_unlock"),
+    privateVaultLock: commandName("ext_private_vault_lock"),
+    privateVaultConfigure: commandName("ext_private_vault_configure"),
+    privateVaultChangePin: commandName("ext_private_vault_change_pin"),
     marketList: commandName("ext_market_list"),
     marketPrepare: commandName("ext_market_prepare"),
     marketCommit: commandName("ext_market_commit"),
@@ -1710,6 +1789,9 @@ export const TAURI_COMMAND_ARG_KEYS = {
   get_cleanup_records: [],
   add_cleanup_record: ["record"],
   // photo triage
+  media_download: ["links", "quality"],
+  media_transcribe: ["language"],
+  media_cancel: [],
   photo_triage_scan: ["src"],
   photo_triage_scan_status: [],
   photo_triage_list_recent: [],
@@ -1783,10 +1865,26 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_poc_report: ["payload"],
   ext_list_installed: [],
   ext_open: ["extensionId", "locale"],
+  ext_open_embedded: ["extensionId", "locale", "bounds"],
+  ext_embed_set_bounds: ["extensionId", "bounds"],
+  ext_embed_hide_all: [],
+  ext_embed_close: ["extensionId"],
   ext_set_enabled: ["extensionId", "enabled"],
   ext_uninstall: ["extensionId"],
   ext_data_dir: [],
   ext_capabilities: [],
+  ext_service_start: ["port"],
+  ext_service_stop: [],
+  ext_service_status: [],
+  ext_services_list_all: [],
+  ext_service_stop_host: ["extensionId"],
+  ext_pipe_send: ["targetExtensionId", "action", "payload"],
+  ext_pipe_consume: [],
+  ext_private_vault_status: [],
+  ext_private_vault_unlock: ["pin"],
+  ext_private_vault_lock: [],
+  ext_private_vault_configure: ["registryUrl", "token", "clearTokenFlag"],
+  ext_private_vault_change_pin: ["currentPin", "newPin"],
   ext_market_list: [],
   ext_market_prepare: ["extensionId", "version"],
   ext_market_commit: ["extensionId", "version"],

@@ -2676,7 +2676,54 @@
       "hint": "插件审计日志与运行时错误（最近 200 条）",
       "audit": "审计日志 ext-audit.log",
       "runtime": "运行时诊断 ext-diagnostics.jsonl",
-      "empty": "暂无记录"
+      "empty": "暂无记录",
+      "sidecarsTitle": "运行中的受控本地服务（Sidecar）",
+      "sidecarsEmpty": "当前没有运行中的插件本地服务",
+      "sidecarStop": "停止服务",
+      "sidecarStopped": "已停止本地服务",
+      "sidecarMetrics": "PID {{pid}} · 端口 {{port}} · {{mem}} MB · CPU {{cpu}}% · {{uptime}} 秒"
+    },
+    "palette": {
+      "title": "Bench 窗口内快捷切换",
+      "placeholder": "搜索内置功能或已安装插件（仅窗口内生效，⌘K）",
+      "empty": "未找到匹配项",
+      "groupFeatures": "内置模块",
+      "groupExtensions": "已安装插件"
+    },
+    "vault": {
+      "lockedTitle": "插件中心已锁定",
+      "lockedDescription": "请输入本地解锁密码进入私有插件中心。私有市场拉取依赖本机钥匙串中的 GitHub 访问令牌。",
+      "pinPlaceholder": "输入解锁密码",
+      "unlock": "解锁",
+      "unlocking": "验证中…",
+      "unlockFailed": "解锁失败，请检查密码",
+      "lock": "锁定",
+      "lockedToast": "已锁定插件中心",
+      "settings": "私有源设置",
+      "settingsTitle": "私有插件源与安全配置",
+      "settingsDescription": "配置私有插件市场地址与本机 GitHub Fine-grained PAT（仅保存在系统钥匙串，不随安装包分发）。",
+      "registryUrlLabel": "私有市场基址（HTTPS）",
+      "registryUrlPlaceholder": "https://raw.githubusercontent.com/kindred-plugin-market/plugin-market-private/private/media-plugins",
+      "tokenLabel": "GitHub 访问令牌（Fine-grained PAT）",
+      "tokenPlaceholder": "留空保持不变；输入新令牌覆盖",
+      "tokenSaved": "钥匙串已保存令牌",
+      "tokenMissing": "未配置令牌（私有仓库拉取将失败）",
+      "clearToken": "清除令牌",
+      "saveSettings": "保存配置",
+      "savedToast": "私有源配置已保存",
+      "saveFailed": "保存私有源配置失败",
+      "pinSectionTitle": "修改本地解锁密码",
+      "currentPin": "当前密码",
+      "newPin": "新密码（4–32 位）",
+      "updatePin": "更新密码",
+      "pinUpdatedToast": "解锁密码已更新",
+      "pinUpdateFailed": "修改密码失败"
+    },
+    "embedded": {
+      "backToCenter": "返回插件中心",
+      "popOut": "弹出独立窗口",
+      "closeTab": "关闭插件",
+      "stageHint": "插件已内嵌运行在当前主面板区域"
     }
   },
   "integrations": {

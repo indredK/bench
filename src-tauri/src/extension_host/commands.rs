@@ -20,9 +20,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, Position, Size, WebviewBuilder, WebviewUrl,
+    WebviewWindowBuilder,
+};
 
 use crate::error::{AppError, AppResult};
 
@@ -193,20 +196,22 @@ pub fn ext_list_installed(app: AppHandle) -> AppResult<Vec<ExtensionSummary>> {
     Ok(summaries)
 }
 
-/// 打开插件窗口（label `ext-<id>`），返回窗口 label。
-///
-/// - `locale`：宿主前端语言（i18n.language），经 init script 注入
-///   `window.__BENCH_EXT_LOCALE`（dev/prod 跨 origin 下 localStorage 不共享，
-///   由 Rust 注入是唯一可靠通道）；
-/// - 校验链（全部 fail-closed，spec §3.4 顺序）：
-///   manifest v2（含 `expiresAt` 过期）→ engines 兼容 → market 签名
-///   （canonical 文本 + trusted comment）→ **逐文件完整性**（P3.1）→
-///   抬升版本水位（重放防护的记录侧；拒绝侧在 P4 安装路径）。
-#[tauri::command]
-pub fn ext_open(app: AppHandle, extension_id: String, locale: Option<String>) -> AppResult<String> {
-    // 校验链封装为闭包：任一步失败 → `verify_fail` 审计（P3.3）后再拒绝。
+/// 主面板内嵌子 Webview 的逻辑坐标与尺寸。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddedBounds {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+fn verify_extension_for_open(
+    app: &AppHandle,
+    extension_id: &str,
+) -> AppResult<(ExtensionManifest, PathBuf)> {
     let open_verified = || -> AppResult<(ExtensionManifest, PathBuf)> {
-        let dir = extension_dir(&app, &extension_id)?;
+        let dir = extension_dir(app, extension_id)?;
         let (manifest, canonical_text) = read_manifest(&dir)?;
         if manifest.id != extension_id {
             return Err(AppError::invalid_input(format!(
@@ -223,31 +228,24 @@ pub fn ext_open(app: AppHandle, extension_id: String, locale: Option<String>) ->
                 manifest.id, manifest.engines.bench
             )));
         }
-        // 与安装路径（market.rs）保持一致：官方 registry 豁免 minisign 验签
-        // （完整性由 registry sha256 + 包内 files 清单双通道兜底，spec §13）；
-        // 第三方源仍强制验签（fail-closed）。
         let official_source = registry::is_official_registry(&registry::registry_base_url()?);
         if !official_source {
             signature::verify_distribution_signature(&manifest, &canonical_text)?;
         }
-        // 逐文件 hash 校验 + 清单外文件拒绝（P3.1 核心：开窗前最后一道完整性闸门）。
         integrity::verify_bundle_integrity(&dir, &manifest)?;
         if manifest.distribution == ExtensionDistribution::Market {
-            // market 插件开窗即运行：版本低于已验证水位 = 重放/降级，拒绝
-            // （防御纵深；安装路径的强制检查见 records 模块文档 / P4）。
-            records::check_version_monotonic(&app, &manifest.id, &manifest.version)?;
+            records::check_version_monotonic(app, &manifest.id, &manifest.version)?;
         }
-        // 完整校验通过 → 抬升已验证版本水位（拒绝侧见 records 模块文档）。
-        records::record_verified_version(&app, &manifest.id, &manifest.version)?;
+        records::record_verified_version(app, &manifest.id, &manifest.version)?;
         Ok((manifest, dir))
     };
     let (manifest, dir) = match open_verified() {
         Ok(result) => result,
         Err(error) => {
             audit::record(
-                &app,
+                app,
                 AuditEvent::VerifyFail,
-                &extension_id,
+                extension_id,
                 None,
                 Some(&error.message),
             );
@@ -261,9 +259,136 @@ pub fn ext_open(app: AppHandle, extension_id: String, locale: Option<String>) ->
             manifest.id
         )));
     }
+    Ok((manifest, dir))
+}
+
+fn hide_other_embedded_extensions(app: &AppHandle, keep_label: Option<&str>) {
+    for (label, webview) in app.webviews() {
+        if !label.starts_with(acl::EXT_WINDOW_PREFIX) {
+            continue;
+        }
+        if keep_label.is_some_and(|k| k == label) {
+            continue;
+        }
+        // 仅隐藏挂载在主窗口上的嵌入式子 Webview，不影响独立弹出的插件窗口。
+        if webview.window().label() == "main" {
+            let _ = webview.hide();
+        }
+    }
+}
+
+/// 在主面板内嵌打开插件（Tauri v2 子 Webview，告别弹窗）。
+#[tauri::command]
+pub fn ext_open_embedded(
+    app: AppHandle,
+    extension_id: String,
+    locale: Option<String>,
+    bounds: EmbeddedBounds,
+) -> AppResult<String> {
+    let (manifest, _dir) = verify_extension_for_open(&app, &extension_id)?;
+    let label = extension_window_label(&manifest.id);
+    let url = extension_url(&manifest.id, &manifest.entry.index)?;
+    acl::register_extension_permissions(&manifest.id, &manifest.acl.commands);
+
+    let main_window = app
+        .get_window("main")
+        .ok_or_else(|| AppError::internal("main window not found"))?;
+    let pos = Position::Logical(LogicalPosition::new(bounds.x.max(0.0), bounds.y.max(0.0)));
+    let size = Size::Logical(LogicalSize::new(
+        bounds.width.max(120.0),
+        bounds.height.max(120.0),
+    ));
+
+    // 如果之前是以独立窗口打开的，先关闭独立窗口再切回内嵌。
+    if let Some(standalone) = app.get_webview_window(&label) {
+        let _ = standalone.close();
+    }
+
+    hide_other_embedded_extensions(&app, Some(&label));
+
+    if let Some(existing) = app.get_webview(&label) {
+        if existing.window().label() == "main" {
+            let _ = existing.set_position(pos);
+            let _ = existing.set_size(size);
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            return Ok(label);
+        }
+    }
+
+    let locale_script = format!(
+        "window.__BENCH_EXT_LOCALE = {};",
+        serde_json::to_string(&locale).unwrap_or_else(|_| "null".to_string())
+    );
+    let builder = WebviewBuilder::new(&label, WebviewUrl::CustomProtocol(url))
+        .initialization_script(locale_script)
+        .initialization_script(EXT_ERROR_CAPTURE_SCRIPT);
+
+    if let Err(error) = main_window.add_child(builder, pos, size) {
+        acl::revoke_extension_permissions(&manifest.id);
+        return Err(AppError::internal(format!(
+            "embed extension webview failed: {error}"
+        )));
+    }
+    Ok(label)
+}
+
+/// 同步更新主面板内嵌插件的位置与尺寸（窗口缩放/布局变更时调用）。
+#[tauri::command]
+pub fn ext_embed_set_bounds(
+    app: AppHandle,
+    extension_id: String,
+    bounds: EmbeddedBounds,
+) -> AppResult<()> {
+    let label = extension_window_label(&extension_id);
+    if let Some(webview) = app.get_webview(&label) {
+        if webview.window().label() == "main" {
+            let pos = Position::Logical(LogicalPosition::new(bounds.x.max(0.0), bounds.y.max(0.0)));
+            let size = Size::Logical(LogicalSize::new(
+                bounds.width.max(120.0),
+                bounds.height.max(120.0),
+            ));
+            let _ = webview.set_position(pos);
+            let _ = webview.set_size(size);
+        }
+    }
+    Ok(())
+}
+
+/// 隐藏全部主面板内嵌插件（切回主面板其他视图时避免原生子 Webview 遮挡）。
+#[tauri::command]
+pub fn ext_embed_hide_all(app: AppHandle) -> AppResult<()> {
+    hide_other_embedded_extensions(&app, None);
+    Ok(())
+}
+
+/// 关闭指定主面板内嵌插件并释放其 ACL 与 Sidecar 服务。
+#[tauri::command]
+pub fn ext_embed_close(app: AppHandle, extension_id: String) -> AppResult<()> {
+    let label = extension_window_label(&extension_id);
+    if let Some(webview) = app.get_webview(&label) {
+        if webview.window().label() == "main" {
+            let _ = webview.close();
+        }
+    }
+    super::sidecar::stop_service_by_id(&extension_id);
+    acl::revoke_extension_permissions(&extension_id);
+    Ok(())
+}
+
+/// 打开插件窗口（label `ext-<id>`），返回窗口 label（独立弹窗模式，供「弹出独立窗口」使用）。
+#[tauri::command]
+pub fn ext_open(app: AppHandle, extension_id: String, locale: Option<String>) -> AppResult<String> {
+    let (manifest, _dir) = verify_extension_for_open(&app, &extension_id)?;
 
     let label = extension_window_label(&manifest.id);
     let url = extension_url(&manifest.id, &manifest.entry.index)?;
+    // 如果之前是以主面板内嵌打开的，先关闭内嵌实例再弹出独立窗口。
+    if let Some(embedded) = app.get_webview(&label) {
+        if embedded.window().label() == "main" {
+            let _ = embedded.close();
+        }
+    }
     // The IPC gateway enforces each plugin's verified manifest ACL, not only
     // the host-wide command capability set.
     acl::register_extension_permissions(&manifest.id, &manifest.acl.commands);
@@ -317,6 +442,12 @@ pub fn ext_uninstall(app: AppHandle, extension_id: String) -> AppResult<()> {
             .destroy()
             .map_err(|e| AppError::internal(format!("close extension: {e}")))?;
     }
+    if let Some(embedded) = app.get_webview(extension_window_label(&extension_id).as_str()) {
+        if embedded.window().label() == "main" {
+            let _ = embedded.close();
+        }
+    }
+    super::sidecar::stop_service_by_id(&extension_id);
     acl::revoke_extension_permissions(&extension_id);
     retire_bundle(&dir, &marker)?;
     // 产物已删除；水位清理失败不阻断卸载（仅记录）。
@@ -353,11 +484,17 @@ pub fn ext_set_enabled(app: AppHandle, extension_id: String, enabled: bool) -> A
         }
     } else {
         fs::write(&marker, "").map_err(|e| AppError::io(format!("write marker: {e}")))?;
+        super::sidecar::stop_service_by_id(&extension_id);
         acl::revoke_extension_permissions(&extension_id);
         if let Some(existing) =
             app.get_webview_window(extension_window_label(&extension_id).as_str())
         {
             let _ = existing.close();
+        }
+        if let Some(embedded) = app.get_webview(extension_window_label(&extension_id).as_str()) {
+            if embedded.window().label() == "main" {
+                let _ = embedded.close();
+            }
         }
     }
     audit::record(
@@ -380,7 +517,7 @@ pub fn ext_set_enabled(app: AppHandle, extension_id: String, enabled: bool) -> A
 /// 目录从窗口 label（`ext-<id>`）推导，**不信任调用参数**；非插件窗口
 /// 调用一律拒绝。
 #[tauri::command]
-pub fn ext_data_dir(webview: tauri::WebviewWindow) -> AppResult<String> {
+pub fn ext_data_dir(webview: tauri::Webview) -> AppResult<String> {
     let label = webview.label().to_string();
     let Some(extension_id) = label.strip_prefix(super::acl::EXT_WINDOW_PREFIX) else {
         return Err(AppError::invalid_input(
@@ -408,7 +545,7 @@ pub struct HostCapability {
 /// 命令本身也必须列在调用插件的 `manifest.acl.commands` 中。返回值按窗口 label
 /// 解析插件 ID，并只公开该插件已验证的 ACL，避免暴露其他插件的权限清单。
 #[tauri::command]
-pub fn ext_capabilities(webview: tauri::WebviewWindow) -> AppResult<HostCapability> {
+pub fn ext_capabilities(webview: tauri::Webview) -> AppResult<HostCapability> {
     let label = webview.label();
     let Some(extension_id) = label.strip_prefix(super::acl::EXT_WINDOW_PREFIX) else {
         return Err(AppError::invalid_input(

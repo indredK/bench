@@ -1,10 +1,19 @@
 import { FloatingNotice } from "@/components/common/FloatingNotice"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { Cpu, Square } from "lucide-react"
+import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import { getExtensionDiagnostics } from "@/lib/tauri/commands/extension-center"
-import type { ExtensionDiagnostics } from "@/lib/tauri/types/extension-center"
+import {
+  getExtensionDiagnostics,
+  listRunningExtensionServices,
+  stopHostExtensionService,
+} from "@/lib/tauri/commands/extension-center"
+import type {
+  ExtensionDiagnostics,
+  SidecarResourceSnapshot,
+} from "@/lib/tauri/types/extension-center"
 import { parseCommandError } from "@/lib/tauri/errors"
 import type { AppErrorShape } from "@/lib/tauri/errors"
 
@@ -40,10 +49,11 @@ function DiagnosticsList({
   )
 }
 
-/** P4 诊断面板：插件审计日志 + 运行时错误（JSONL 尾部），替代裸 JSON 文件。 */
+/** P4 诊断面板：Sidecar 资源监控 + 插件审计日志 + 运行时错误（JSONL 尾部）。 */
 export function DiagnosticsPanel() {
   const { t } = useTranslation()
   const [data, setData] = useState<ExtensionDiagnostics | null>(null)
+  const [services, setServices] = useState<SidecarResourceSnapshot[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<AppErrorShape | null>(null)
 
@@ -51,11 +61,26 @@ export function DiagnosticsPanel() {
     setLoading(true)
     setError(null)
     try {
-      setData(await getExtensionDiagnostics())
+      const [diag, running] = await Promise.all([
+        getExtensionDiagnostics(),
+        listRunningExtensionServices(),
+      ])
+      setData(diag)
+      setServices(running)
     } catch (rawError) {
       setError(parseCommandError(rawError))
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleStopService = async (extensionId: string) => {
+    try {
+      await stopHostExtensionService(extensionId)
+      toast.success(t("extensionCenter.diagnostics.sidecarStopped"))
+      await refresh()
+    } catch (rawError) {
+      setError(parseCommandError(rawError))
     }
   }
 
@@ -81,6 +106,51 @@ export function DiagnosticsPanel() {
           </div>
         </FloatingNotice>
       ) : null}
+
+      <section>
+        <h3 className="mb-2 flex items-center gap-1.5 text-sm font-medium">
+          <Cpu size={14} />
+          {t("extensionCenter.diagnostics.sidecarsTitle")}
+        </h3>
+        {services.length === 0 ? (
+          <p className="text-muted-foreground rounded border border-dashed p-4 text-xs">
+            {t("extensionCenter.diagnostics.sidecarsEmpty")}
+          </p>
+        ) : (
+          <div className="grid gap-2">
+            {services.map((svc) => (
+              <div
+                key={svc.extensionId}
+                className="bg-muted/20 border-border flex items-center justify-between rounded border px-3 py-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-3 font-mono">
+                  <span className="font-sans font-medium">{svc.extensionId}</span>
+                  <span>
+                    {t("extensionCenter.diagnostics.sidecarMetrics", {
+                      pid: svc.pid,
+                      port: svc.port,
+                      mem: (svc.memoryKb / 1024).toFixed(1),
+                      cpu: svc.cpuPercent.toFixed(1),
+                      uptime: svc.uptimeSecs,
+                    })}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => void handleStopService(svc.extensionId)}
+                >
+                  <Square size={12} />
+                  {t("extensionCenter.diagnostics.sidecarStop")}
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {data ? (
         <>
           <DiagnosticsList

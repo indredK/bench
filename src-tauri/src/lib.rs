@@ -17,6 +17,7 @@ mod extension_host;
 mod file_ops;
 #[cfg(target_os = "macos")]
 mod macos_webview;
+mod media;
 mod menu;
 mod net_probe;
 mod persistence;
@@ -340,6 +341,7 @@ pub fn run() {
                 // 扩展白跑一次连接失败（虽然它会自动重取，但尽快收敛更好）。
                 account_manager::browser_bridge::remove_descriptor(app_handle);
                 sleep_inhibitor::commands::cleanup_on_exit();
+                extension_host::sidecar::stop_all_services();
             }
             // macOS: 再次打开已驻留菜单栏的应用时恢复主窗口。
             // 有可见窗口时交给 AppKit 原生激活行为。

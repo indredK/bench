@@ -23,8 +23,10 @@ pub mod extraction;
 pub mod integrity;
 pub mod manifest;
 pub mod market;
+pub mod private_vault;
 pub mod records;
 pub mod registry;
+pub mod sidecar;
 pub mod signature;
 pub mod url;
 

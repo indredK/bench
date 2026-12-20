@@ -1,0 +1,5 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/bench-host", "binaries/bench-media"]
+  }
+}
