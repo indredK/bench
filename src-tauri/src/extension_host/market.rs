@@ -165,12 +165,40 @@ fn append_registry_chunk(body: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> 
     Ok(())
 }
 
+fn is_github_auth_host(url: &Url) -> bool {
+    matches!(
+        url.host_str(),
+        Some("github.com" | "api.github.com" | "raw.githubusercontent.com")
+    )
+}
+
+/// 解析 `https://github.com/{owner}/{repo}/releases/download/{tag}/{asset}` 结构。
+fn parse_github_release_download_url(url: &str) -> Option<(String, String, String, String)> {
+    let parsed = Url::parse(url).ok()?;
+    if parsed.host_str()? != "github.com" {
+        return None;
+    }
+    let segments: Vec<&str> = parsed.path_segments()?.collect();
+    if segments.len() >= 6 && segments[2] == "releases" && segments[3] == "download" {
+        let owner = segments[0].to_string();
+        let repo = segments[1].to_string();
+        let tag = segments[4].to_string();
+        let asset = segments[5..].join("/");
+        if !owner.is_empty() && !repo.is_empty() && !tag.is_empty() && !asset.is_empty() {
+            return Some((owner, repo, tag, asset));
+        }
+    }
+    None
+}
+
 /// GET a market URL only after vetting its URL and route. Direct requests pin their checked DNS
 /// answers; proxied requests rely on the explicitly matched system proxy for origin DNS. Redirects
 /// are handled manually so each hop gets its own URL validation and route decision.
-async fn get_market_response(
+async fn get_market_response_with_auth(
     url: &str,
     timeout: std::time::Duration,
+    github_token: Option<&str>,
+    accept_header: Option<&str>,
 ) -> AppResult<reqwest::Response> {
     let mut current = Url::parse(url)
         .map_err(|error| AppError::forbidden_path(format!("market URL is invalid: {error}")))?;
@@ -204,7 +232,18 @@ async fn get_market_response(
         let client = builder
             .build()
             .map_err(|error| AppError::internal(format!("build market HTTP client: {error}")))?;
-        let response = tokio::time::timeout_at(deadline, client.get(current.clone()).send())
+        let mut request = client
+            .get(current.clone())
+            .header(reqwest::header::USER_AGENT, "Bench-Extension-Host");
+        if is_github_auth_host(&current) {
+            if let Some(token) = github_token {
+                request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
+            }
+            if let Some(accept) = accept_header {
+                request = request.header(reqwest::header::ACCEPT, accept);
+            }
+        }
+        let response = tokio::time::timeout_at(deadline, request.send())
             .await
             .map_err(|_| market_timeout_error())?
             .map_err(|error| AppError::internal(format!("market request failed: {error}")))?;
@@ -228,11 +267,71 @@ async fn get_market_response(
     Err(AppError::forbidden_path("market redirect limit exceeded"))
 }
 
-/// 拉取 registry 目录（async 命令；reqwest rustls）。
-async fn fetch_registry() -> AppResult<RegistryDoc> {
-    let base = registry::registry_base_url()?;
+/// 通过 GitHub API 将私有 Release 下载地址解析为带鉴权的资产下载流。
+async fn download_market_asset_response(
+    download_url: &str,
+    timeout: std::time::Duration,
+    github_token: Option<&str>,
+) -> AppResult<reqwest::Response> {
+    if let (Some(token), Some((owner, repo, tag, asset_name))) = (
+        github_token,
+        parse_github_release_download_url(download_url),
+    ) {
+        let api_release_url =
+            format!("https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}");
+        let meta_resp = get_market_response_with_auth(
+            &api_release_url,
+            std::time::Duration::from_secs(30),
+            Some(token),
+            Some("application/vnd.github+json"),
+        )
+        .await?;
+        if meta_resp.status().is_success() {
+            let meta: serde_json::Value = meta_resp
+                .json()
+                .await
+                .map_err(|e| AppError::internal(format!("parse github release metadata: {e}")))?;
+            if let Some(assets) = meta.get("assets").and_then(|v| v.as_array()) {
+                if let Some(api_asset_url) = assets.iter().find_map(|item| {
+                    let name = item.get("name")?.as_str()?;
+                    if name == asset_name {
+                        item.get("url")?.as_str().map(str::to_string)
+                    } else {
+                        None
+                    }
+                }) {
+                    return get_market_response_with_auth(
+                        &api_asset_url,
+                        timeout,
+                        Some(token),
+                        Some("application/octet-stream"),
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+    get_market_response_with_auth(download_url, timeout, github_token, None).await
+}
+
+/// 拉取 registry 目录（async 命令；reqwest rustls，自动接入已解锁的私有源与 PAT）。
+async fn fetch_registry<R: Runtime>(
+    app: &AppHandle<R>,
+) -> AppResult<(RegistryDoc, String, Option<zeroize::Zeroizing<String>>)> {
+    let (private_url, github_token) =
+        super::private_vault::resolve_active_market_credentials(app).await?;
+    let base = match private_url {
+        Some(url) => url,
+        None => registry::registry_base_url()?,
+    };
     let url = registry::registry_index_url(&base);
-    let response = get_market_response(&url, std::time::Duration::from_secs(30)).await?;
+    let response = get_market_response_with_auth(
+        &url,
+        std::time::Duration::from_secs(30),
+        github_token.as_deref().map(String::as_str),
+        None,
+    )
+    .await?;
     if !response.status().is_success() {
         return Err(AppError::internal(format!(
             "fetch registry {url}: HTTP {}",
@@ -262,13 +361,19 @@ async fn fetch_registry() -> AppResult<RegistryDoc> {
     let doc: RegistryDoc = serde_json::from_str(&text)
         .map_err(|e| AppError::invalid_input(format!("registry JSON invalid: {e}")))?;
     registry::validate_registry_doc(&doc)?;
-    Ok(doc)
+    Ok((doc, base, github_token))
 }
 
 /// 浏览 market：拉目录 + 吊销强制禁用 + 与已装版本比对。
 #[tauri::command]
 pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
-    let doc = fetch_registry().await?;
+    if !super::private_vault::is_unlocked() {
+        return Err(AppError::new(
+            "VAULT_LOCKED",
+            "Private extension center is locked. Enter your PIN to unlock.",
+        ));
+    }
+    let (doc, _base_url, _token) = fetch_registry(&app).await?;
 
     // 吊销通道（spec §5.3）：强制禁用 + 警示信息回传。
     let installed = ext_list_installed(app.clone()).unwrap_or_default();
@@ -544,8 +649,14 @@ pub async fn ext_market_prepare(
             "invalid extension version `{version}`"
         )));
     }
+    if !super::private_vault::is_unlocked() {
+        return Err(AppError::new(
+            "VAULT_LOCKED",
+            "Private extension center is locked. Enter your PIN to unlock.",
+        ));
+    }
     // 步骤 1-2：拉目录并解析条目（yanked 拒绝）。
-    let doc = fetch_registry().await?;
+    let (doc, active_base_url, github_token) = fetch_registry(&app).await?;
     let entry: &RegistryEntry = doc
         .extensions
         .iter()
@@ -601,10 +712,11 @@ pub async fn ext_market_prepare(
 
     // 管线主体；任一步失败 → 清理 staging + 临时 zip（prepare 无审计事件）。
     let prepared = async {
-        // 步骤 3：下载（content-length 预检 + 流式上限）。
-        let mut response = get_market_response(
+        // 步骤 3：下载（content-length 预检 + 流式上限，支持私有 GitHub Release 鉴权）。
+        let mut response = download_market_asset_response(
             &version_entry.download_url,
             std::time::Duration::from_secs(300),
+            github_token.as_deref().map(String::as_str),
         )
         .await?;
         if !response.status().is_success() {
@@ -643,7 +755,7 @@ pub async fn ext_market_prepare(
         drop(zip_file);
 
         // 步骤 4-9：整包校验 → 解压 → manifest/签名/完整性（可测核心）。
-        let official_source = registry::is_official_registry(&registry::registry_base_url()?);
+        let official_source = registry::is_official_registry(&active_base_url);
         let manifest = verify_staged_package(
             &zip_path,
             &staging_dir,

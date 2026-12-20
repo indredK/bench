@@ -1,0 +1,152 @@
+import { useEffect, useRef } from "react"
+import { useTranslation } from "react-i18next"
+import { ArrowLeft, ExternalLink, X } from "lucide-react"
+
+import { Button } from "@/components/ui/button"
+import {
+  openEmbeddedExtension,
+  setEmbeddedExtensionBounds,
+} from "@/lib/tauri/commands/extension-center"
+import { cn } from "@/lib/utils"
+import type { EmbeddedBounds, ExtensionSummary } from "@/lib/tauri/types/extension-center"
+import { selectMetadata, useResolvedLocale } from "@/features/extension-center/lib/metadata"
+
+interface EmbeddedExtensionStageProps {
+  openTabs: ExtensionSummary[]
+  activeId: string
+  onSelectTab: (id: string) => void
+  onCloseTab: (id: string) => void
+  onPopOut: (id: string) => void
+  onBack: () => void
+}
+
+function measureBounds(el: HTMLElement): EmbeddedBounds {
+  const rect = el.getBoundingClientRect()
+  return {
+    x: Math.round(rect.left),
+    y: Math.round(rect.top),
+    width: Math.max(120, Math.round(rect.width)),
+    height: Math.max(120, Math.round(rect.height)),
+  }
+}
+
+export function EmbeddedExtensionStage({
+  openTabs,
+  activeId,
+  onSelectTab,
+  onCloseTab,
+  onPopOut,
+  onBack,
+}: EmbeddedExtensionStageProps) {
+  const { t, i18n } = useTranslation()
+  const locale = useResolvedLocale()
+  const stageRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el || !activeId) return undefined
+
+    let cancelled = false
+    const syncOpen = () => {
+      if (cancelled || !stageRef.current) return
+      const bounds = measureBounds(stageRef.current)
+      void openEmbeddedExtension(activeId, i18n.language, bounds)
+    }
+
+    const rafId = requestAnimationFrame(syncOpen)
+
+    const observer = new ResizeObserver(() => {
+      if (cancelled || !stageRef.current) return
+      const bounds = measureBounds(stageRef.current)
+      void setEmbeddedExtensionBounds(activeId, bounds)
+    })
+    observer.observe(el)
+
+    const handleResize = () => {
+      if (cancelled || !stageRef.current) return
+      const bounds = measureBounds(stageRef.current)
+      void setEmbeddedExtensionBounds(activeId, bounds)
+    }
+    window.addEventListener("resize", handleResize)
+
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(rafId)
+      observer.disconnect()
+      window.removeEventListener("resize", handleResize)
+    }
+  }, [activeId, i18n.language])
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="border-border bg-muted/30 flex items-center gap-1.5 border-b px-2 py-1.5">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onBack}
+          className="h-7 px-2 text-xs"
+        >
+          <ArrowLeft size={14} />
+          {t("extensionCenter.embedded.backToCenter")}
+        </Button>
+
+        <div className="flex flex-1 items-center gap-1 overflow-x-auto">
+          {openTabs.map((item) => {
+            const active = item.id === activeId
+            const label = selectMetadata(
+              locale,
+              { zh: item.displayZh, en: item.displayEn },
+              item.id,
+            )
+            return (
+              <div
+                key={item.id}
+                className={cn(
+                  "flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors",
+                  active
+                    ? "bg-background border-border text-foreground font-medium shadow-xs"
+                    : "text-muted-foreground hover:bg-muted border-transparent",
+                )}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  className="max-w-36 truncate"
+                >
+                  {label}
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("extensionCenter.embedded.closeTab")}
+                  onClick={() => onCloseTab(item.id)}
+                  className="text-muted-foreground hover:text-foreground rounded p-0.5"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onPopOut(activeId)}
+          className="h-7 px-2 text-xs"
+        >
+          <ExternalLink size={13} />
+          {t("extensionCenter.embedded.popOut")}
+        </Button>
+      </div>
+
+      <div
+        ref={stageRef}
+        className="bg-background text-muted-foreground flex flex-1 items-center justify-center text-xs"
+      >
+        {t("extensionCenter.embedded.stageHint")}
+      </div>
+    </div>
+  )
+}

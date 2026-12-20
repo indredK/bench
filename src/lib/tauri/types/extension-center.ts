@@ -93,3 +93,29 @@ export interface HostCapability {
   /** 允许 `ext-*` 窗口调用的全部命令名（deny-by-default 白名单）。 */
   commands: string[]
 }
+
+/** 主面板内嵌子 Webview 的逻辑坐标与尺寸。 */
+export interface EmbeddedBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 私有插件市场与本地 PIN 锁状态（绝不含 Token 明文）。 */
+export interface PrivateVaultStatus {
+  unlocked: boolean
+  hasToken: boolean
+  registryUrl: string | null
+  hasCustomPin: boolean
+}
+
+/** 插件受控本地 Sidecar 服务状态。 */
+export interface ExtensionServiceStatus {
+  extensionId: string
+  running: boolean
+  port: number | null
+  pid: number | null
+  baseUrl: string | null
+  healthPath: string | null
+}

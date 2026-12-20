@@ -35,10 +35,17 @@ pub const REGISTRY_URL_ENV: &str = "BENCH_EXT_REGISTRY_URL";
 pub const OFFICIAL_REGISTRY_URL: &str =
     "https://raw.githubusercontent.com/kindred-plugin-market/plugin-market/main";
 
+/// 私有官方插件市场基址前缀（同组织 `kindred-plugin-market/plugin-market-private`）。
+pub const OFFICIAL_PRIVATE_REGISTRY_PREFIX: &str =
+    "https://raw.githubusercontent.com/kindred-plugin-market/plugin-market-private/";
+
 /// 判断 registry 基址是否为官方源（官方源豁免 minisign 验签：
 /// 完整性由 registry sha256 + 包内 files 清单双通道兜底，spec §13）。
 pub fn is_official_registry(base_url: &str) -> bool {
-    base_url.trim_end_matches('/') == OFFICIAL_REGISTRY_URL.trim_end_matches('/')
+    let trimmed = base_url.trim_end_matches('/');
+    trimmed == OFFICIAL_REGISTRY_URL.trim_end_matches('/')
+        || trimmed.starts_with(OFFICIAL_PRIVATE_REGISTRY_PREFIX)
+        || trimmed == OFFICIAL_PRIVATE_REGISTRY_PREFIX.trim_end_matches('/')
 }
 
 /// registry 目录 schema 版本（与本文件同步演进）。

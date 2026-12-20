@@ -670,6 +670,7 @@ function parseTauriCommandArgs(
           !arg.includes("tauri::State") &&
           !arg.includes("tauri::AppHandle") &&
           !arg.includes("tauri::WebviewWindow") &&
+          !arg.includes("tauri::Webview") &&
           !arg.includes("WebviewWindow") &&
           !arg.includes("tauri::Window") &&
           !arg.includes("AppHandle") &&

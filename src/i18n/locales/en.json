@@ -2677,6 +2677,41 @@
       "audit": "Audit log ext-audit.log",
       "runtime": "Runtime diagnostics ext-diagnostics.jsonl",
       "empty": "No records"
+    },
+    "vault": {
+      "lockedTitle": "Extension Center Locked",
+      "lockedDescription": "Enter your local unlock PIN to access the private extension center. Private repository downloads use the GitHub token stored in your local keychain.",
+      "pinPlaceholder": "Enter unlock PIN",
+      "unlock": "Unlock",
+      "unlocking": "Verifying…",
+      "unlockFailed": "Unlock failed. Check your PIN.",
+      "lock": "Lock",
+      "lockedToast": "Extension center locked",
+      "settings": "Private Source",
+      "settingsTitle": "Private Registry & Security",
+      "settingsDescription": "Configure your private registry base URL and local GitHub Fine-grained PAT (stored only in OS keychain, never bundled).",
+      "registryUrlLabel": "Private registry base URL (HTTPS)",
+      "registryUrlPlaceholder": "https://raw.githubusercontent.com/kindred-plugin-market/plugin-market-private/private/media-plugins",
+      "tokenLabel": "GitHub Access Token (Fine-grained PAT)",
+      "tokenPlaceholder": "Leave blank to keep existing; paste new token to replace",
+      "tokenSaved": "Token saved in keychain",
+      "tokenMissing": "No token configured (private repos cannot be fetched)",
+      "clearToken": "Clear token",
+      "saveSettings": "Save settings",
+      "savedToast": "Private source settings saved",
+      "saveFailed": "Failed to save private source settings",
+      "pinSectionTitle": "Change local unlock PIN",
+      "currentPin": "Current PIN",
+      "newPin": "New PIN (4–32 chars)",
+      "updatePin": "Update PIN",
+      "pinUpdatedToast": "Unlock PIN updated",
+      "pinUpdateFailed": "Failed to update PIN"
+    },
+    "embedded": {
+      "backToCenter": "Back to Center",
+      "popOut": "Pop out window",
+      "closeTab": "Close plugin",
+      "stageHint": "Running embedded inside the main Bench panel"
     }
   },
   "integrations": {

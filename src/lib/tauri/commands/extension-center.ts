@@ -4,12 +4,15 @@
 import { TAURI_COMMANDS } from "@/lib/tauri/contracts"
 import { invokeTauriCommand } from "@/lib/tauri/invoke"
 import type {
+  EmbeddedBounds,
   ExtensionDiagnostics,
+  ExtensionServiceStatus,
   ExtensionSummary,
   HostCapability,
   MarketInstallPreview,
   MarketListing,
   NativeAppMarketItem,
+  PrivateVaultStatus,
 } from "@/lib/tauri/types/extension-center"
 import type { OperationResult } from "@/lib/tauri/types/app-manager"
 
@@ -19,6 +22,56 @@ export function listInstalledExtensions() {
 
 export function openExtension(extensionId: string, locale: string) {
   return invokeTauriCommand(TAURI_COMMANDS.extensionHost.open, { extensionId, locale })
+}
+
+export function openEmbeddedExtension(extensionId: string, locale: string, bounds: EmbeddedBounds) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.openEmbedded, {
+    extensionId,
+    locale,
+    bounds,
+  })
+}
+
+export function setEmbeddedExtensionBounds(extensionId: string, bounds: EmbeddedBounds) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.embedSetBounds, { extensionId, bounds })
+}
+
+export function hideAllEmbeddedExtensions() {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.embedHideAll)
+}
+
+export function closeEmbeddedExtension(extensionId: string) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.embedClose, { extensionId })
+}
+
+export function getPrivateVaultStatus(): Promise<PrivateVaultStatus> {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultStatus)
+}
+
+export function unlockPrivateVault(pin: string): Promise<PrivateVaultStatus> {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultUnlock, { pin })
+}
+
+export function lockPrivateVault(): Promise<PrivateVaultStatus> {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultLock)
+}
+
+export function configurePrivateVault(params: {
+  registryUrl?: string
+  token?: string
+  clearTokenFlag?: boolean
+}): Promise<PrivateVaultStatus> {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultConfigure, params)
+}
+
+export function changePrivateVaultPin(
+  currentPin: string,
+  newPin: string,
+): Promise<PrivateVaultStatus> {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultChangePin, {
+    currentPin,
+    newPin,
+  })
 }
 
 export function setExtensionEnabled(extensionId: string, enabled: boolean) {
@@ -96,10 +149,13 @@ export function getExtensionCapabilities(): Promise<HostCapability> {
 }
 
 export type {
+  EmbeddedBounds,
   ExtensionSummary,
+  ExtensionServiceStatus,
   MarketListing,
   MarketInstallPreview,
   ExtensionDiagnostics,
   HostCapability,
   NativeAppMarketItem,
+  PrivateVaultStatus,
 }
