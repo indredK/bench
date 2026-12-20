@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.47.1](https://github.com/indredK/bench/compare/v1.47.0...v1.47.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **extensions:** keep host dialogs visible above embedded plugin views ([1eba8a3](https://github.com/indredK/bench/commit/1eba8a30edb4cd93d50665202538a2dce7132e2f))
+
 ## [1.47.0](https://github.com/indredK/bench/compare/v1.46.0...v1.47.0) (2026-12-20)
 
 
