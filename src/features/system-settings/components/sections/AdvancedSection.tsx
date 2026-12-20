@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
@@ -112,11 +113,14 @@ export function AdvancedSection({ initialGroup }: { initialGroup: LaunchGroup })
           className="bg-card flex min-h-0 flex-col overflow-hidden rounded-lg border"
         >
           {error && (
-            <div className="shrink-0 p-2">
-              <SettingsSectionState status="error" error={error} onRetry={() => void refresh()}>
-                {null}
-              </SettingsSectionState>
-            </div>
+            <FloatingNotice>
+              {" "}
+              <div className="shrink-0 p-2">
+                <SettingsSectionState status="error" error={error} onRetry={() => void refresh()}>
+                  {null}
+                </SettingsSectionState>
+              </div>
+            </FloatingNotice>
           )}
           <div ref={list} aria-busy={loading} className="min-h-0 flex-1 overflow-y-auto">
             {!available ? (

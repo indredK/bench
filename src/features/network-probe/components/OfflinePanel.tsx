@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Feature UI / 功能界面: offline / can't-connect diagnostics hub.
  */
@@ -236,8 +237,10 @@ function CheckFailure({ message }: { message?: string }) {
   const { t } = useTranslation()
   if (!message) return null
   return (
-    <p role="alert" className="text-destructive text-xs">
-      {t("networkProbe.offline.checkFailed", { message })}
-    </p>
+    <FloatingNotice key={message}>
+      <p role="alert" className="text-destructive text-xs">
+        {t("networkProbe.offline.checkFailed", { message })}
+      </p>
+    </FloatingNotice>
   )
 }

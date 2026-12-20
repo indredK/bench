@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Feature UI / 功能界面: ICMP ping panel for test L1.
  */
@@ -92,9 +93,12 @@ export function PingPanel({
     >
       {showLocalNetworkHint ? (
         <div className="space-y-2">
-          <p className="text-xs text-amber-700 dark:text-amber-400" role="status">
-            {t("networkProbe.ping.localNetworkHint")}
-          </p>
+          <FloatingNotice>
+            {" "}
+            <p className="text-xs text-amber-700 dark:text-amber-400" role="status">
+              {t("networkProbe.ping.localNetworkHint")}
+            </p>
+          </FloatingNotice>{" "}
           {onOpenLocalNetworkSettings ? (
             <CommandHint hint={t("networkProbe.cmd.openPrivacySettings")}>
               <Button

@@ -1,4 +1,11 @@
 {
+  "catalog": {
+    "search": "搜索名称、描述或 ID",
+    "clear": "清空搜索",
+    "updates": "仅看可更新",
+    "noResults": "没有匹配的结果",
+    "reset": "清除筛选"
+  },
   "sidebar": {
     "title": "DevTools",
     "subtitle": "跨平台工具集",

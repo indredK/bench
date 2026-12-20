@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Dev Toolbox Page / 开发工具箱: 统一入口，6 个子 Tab。
  *
@@ -280,36 +281,38 @@ export default function DevToolbox(_props: DevToolboxProps) {
             </Button>
           </div>
           {regexResult && !regexResult.ok && (
-            <div className="text-destructive border-destructive/40 bg-destructive/10 rounded border p-2 text-xs">
-              {regexResult.code === "TIMEOUT"
-                ? t("systemSettings.devtools.regexTimeout")
-                : regexResult.code === "WORKER_UNAVAILABLE"
-                  ? t("systemSettings.devtools.regexWorkerUnavailable")
-                  : regexResult.code === "WORKER_FAILED"
-                    ? t("systemSettings.devtools.regexWorkerFailed")
-                    : regexResult.code === "PATTERN_TOO_LONG"
-                      ? t("systemSettings.devtools.regexPatternTooLong", {
-                          max: MAX_REGEX_PATTERN_LENGTH,
-                        })
-                      : regexResult.code === "INPUT_TOO_LONG"
-                        ? t("systemSettings.devtools.regexInputTooLong", {
-                            max: MAX_REGEX_INPUT_LENGTH,
+            <FloatingNotice key={regexResult.code}>
+              <div className="text-destructive border-destructive/40 bg-destructive/10 rounded border p-2 text-xs">
+                {regexResult.code === "TIMEOUT"
+                  ? t("systemSettings.devtools.regexTimeout")
+                  : regexResult.code === "WORKER_UNAVAILABLE"
+                    ? t("systemSettings.devtools.regexWorkerUnavailable")
+                    : regexResult.code === "WORKER_FAILED"
+                      ? t("systemSettings.devtools.regexWorkerFailed")
+                      : regexResult.code === "PATTERN_TOO_LONG"
+                        ? t("systemSettings.devtools.regexPatternTooLong", {
+                            max: MAX_REGEX_PATTERN_LENGTH,
                           })
-                        : regexResult.code === "REPLACEMENT_TOO_LONG"
-                          ? t("systemSettings.devtools.regexReplacementTooLong", {
+                        : regexResult.code === "INPUT_TOO_LONG"
+                          ? t("systemSettings.devtools.regexInputTooLong", {
                               max: MAX_REGEX_INPUT_LENGTH,
                             })
-                          : regexResult.code === "REPLACEMENT_OUTPUT_TOO_LARGE"
-                            ? t("systemSettings.devtools.regexReplacementOutputTooLarge", {
-                                max: MAX_REGEX_REPLACED_LENGTH,
+                          : regexResult.code === "REPLACEMENT_TOO_LONG"
+                            ? t("systemSettings.devtools.regexReplacementTooLong", {
+                                max: MAX_REGEX_INPUT_LENGTH,
                               })
-                            : regexResult.code === "MATCH_OUTPUT_TOO_LARGE"
-                              ? t("systemSettings.devtools.regexMatchOutputTooLarge", {
-                                  max: MAX_REGEX_MATCH_OUTPUT_LENGTH,
-                                  groupsMax: MAX_REGEX_RESULT_CAPTURE_ENTRIES,
+                            : regexResult.code === "REPLACEMENT_OUTPUT_TOO_LARGE"
+                              ? t("systemSettings.devtools.regexReplacementOutputTooLarge", {
+                                  max: MAX_REGEX_REPLACED_LENGTH,
                                 })
-                              : t("systemSettings.devtools.regexInvalidPattern")}
-            </div>
+                              : regexResult.code === "MATCH_OUTPUT_TOO_LARGE"
+                                ? t("systemSettings.devtools.regexMatchOutputTooLarge", {
+                                    max: MAX_REGEX_MATCH_OUTPUT_LENGTH,
+                                    groupsMax: MAX_REGEX_RESULT_CAPTURE_ENTRIES,
+                                  })
+                                : t("systemSettings.devtools.regexInvalidPattern")}
+              </div>
+            </FloatingNotice>
           )}
           {regexResult && regexResult.ok && (
             <div className="space-y-2">

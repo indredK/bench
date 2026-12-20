@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Feature UI / 功能界面: privilege-free fix hub (flush / switch DNS / renew DHCP / reset).
  */
@@ -149,14 +150,20 @@ export function FixPanel({
               </Button>
             </CommandHint>
             {servicesStatus === "error" ? (
-              <p role="alert" className="text-destructive text-xs">
-                {t("networkProbe.fix.servicesLoadFailed")}
-              </p>
+              <FloatingNotice>
+                {" "}
+                <p role="alert" className="text-destructive text-xs">
+                  {t("networkProbe.fix.servicesLoadFailed")}
+                </p>
+              </FloatingNotice>
             ) : null}
             {servicesStatus === "ready" && services.length === 0 ? (
-              <p role="status" className="text-muted-foreground text-xs">
-                {t("networkProbe.fix.noServices")}
-              </p>
+              <FloatingNotice>
+                {" "}
+                <p role="status" className="text-muted-foreground text-xs">
+                  {t("networkProbe.fix.noServices")}
+                </p>
+              </FloatingNotice>
             ) : null}
           </div>
 

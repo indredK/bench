@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Page View / 页面视图: compose screen only; 只组合页面.
  */
@@ -63,9 +64,12 @@ function EnvDetector({
           </CardHeader>
           <CardContent className="flex min-h-0 flex-1 flex-col">
             {error && (
-              <Alert variant="destructive" className="mb-4 shrink-0">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
+              <FloatingNotice>
+                {" "}
+                <Alert variant="destructive" className="mb-4 shrink-0">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              </FloatingNotice>
             )}
 
             <div className="mb-3 shrink-0">

@@ -1,3 +1,5 @@
+import { CatalogToolbar, CatalogEmpty, useCatalogFilter } from "@/components/common/CatalogToolbar"
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Extension Center / 插件中心: 只管 Bench 插件的生命周期（安装 · 更新 · 启停 · 卸载 · 诊断）.
  *
@@ -66,6 +68,29 @@ export default function ExtensionCenterPage() {
   )
   const updateCount = Object.keys(updates).length
   const refreshing = marketLoading || loading
+  const filter = useCatalogFilter(tab)
+  const visibleItems = items.filter((item) =>
+    filter.matches(
+      Boolean(updates[item.id]),
+      item.id,
+      item.displayZh,
+      item.displayEn,
+      item.version,
+    ),
+  )
+  const extensions = (marketListing?.extensions ?? []).filter((item) =>
+    filter.matches(
+      Boolean(updates[item.id]),
+      item.id,
+      item.displayZh,
+      item.displayEn,
+      item.descriptionEn,
+      item.descriptionZh,
+      item.publisherName,
+    ),
+  )
+  const total = tab === "installed" ? items.length : (marketListing?.extensions.length ?? 0)
+  const count = tab === "installed" ? visibleItems.length : extensions.length
   const handleRefresh = () => {
     void refresh()
     void refreshMarket()
@@ -107,46 +132,57 @@ export default function ExtensionCenterPage() {
         }
       />
 
+      {tab !== "diagnostics" && <CatalogToolbar filter={filter} count={count} total={total} />}
       <PageBody>
         {busyIds.some((id) => id.includes("@")) && (
-          <p role="status" className="text-muted-foreground mb-2 flex items-center gap-2 text-xs">
-            <Loader2 size={14} className="animate-spin" />
-            {t("extensionCenter.market.preparing")} · {busyIds.find((id) => id.includes("@"))}
-          </p>
+          <FloatingNotice dismissible={false}>
+            {" "}
+            <p role="status" className="text-muted-foreground mb-2 flex items-center gap-2 text-xs">
+              <Loader2 size={14} className="animate-spin" />
+              {t("extensionCenter.market.preparing")} · {busyIds.find((id) => id.includes("@"))}
+            </p>
+          </FloatingNotice>
         )}
-        {tab === "installed" && (
-          <InstalledPanel
-            items={items}
-            loading={loading}
-            error={error}
-            busyIds={busyIds}
-            updates={updates}
-            repairs={repairs}
-            onBrowse={() => setTab("market")}
-            updating={(id, version) => busyIds.includes(`${id}@${version}`)}
-            onRefresh={() => void refresh()}
-            onOpen={(id) => void open(id)}
-            onToggleEnabled={(item) => void toggleEnabled(item)}
-            onUpdate={(id, version) => void prepareInstall(id, version)}
-            onUninstall={setUninstallTarget}
-          />
+        {tab !== "diagnostics" && filter.active && total > 0 && !count ? (
+          <CatalogEmpty filter={filter} />
+        ) : (
+          <>
+            {tab === "installed" && (
+              <InstalledPanel
+                items={visibleItems}
+                loading={loading}
+                marketLoading={marketLoading}
+                error={error}
+                busyIds={busyIds}
+                updates={updates}
+                repairs={repairs}
+                onBrowse={() => setTab("market")}
+                updating={(id, version) => busyIds.includes(`${id}@${version}`)}
+                onRefresh={() => void refresh()}
+                onOpen={(id) => void open(id)}
+                onToggleEnabled={(item) => void toggleEnabled(item)}
+                onUpdate={(id, version) => void prepareInstall(id, version)}
+                onUninstall={setUninstallTarget}
+              />
+            )}
+            {tab === "market" && (
+              <MarketPanel
+                listing={marketListing ? { ...marketListing, extensions } : null}
+                loading={marketLoading}
+                error={marketError}
+                busyIds={busyIds}
+                installedVersions={installedVersions}
+                installed={items}
+                onOpen={open}
+                onUninstall={setUninstallTarget}
+                blocked={refreshing || Boolean(error) || busyIds.length > 0 || !!pendingPreview}
+                onRefresh={handleRefresh}
+                onInstall={(id, version) => void prepareInstall(id, version)}
+              />
+            )}
+            {tab === "diagnostics" && <DiagnosticsPanel />}
+          </>
         )}
-        {tab === "market" && (
-          <MarketPanel
-            listing={marketListing}
-            loading={marketLoading}
-            error={marketError}
-            busyIds={busyIds}
-            installedVersions={installedVersions}
-            installed={items}
-            onOpen={open}
-            onUninstall={setUninstallTarget}
-            blocked={loading || Boolean(error) || busyIds.length > 0 || !!pendingPreview}
-            onRefresh={handleRefresh}
-            onInstall={(id, version) => void prepareInstall(id, version)}
-          />
-        )}
-        {tab === "diagnostics" && <DiagnosticsPanel />}
       </PageBody>
 
       <InstallConfirmDialog

@@ -103,9 +103,12 @@ export function PageTabs<T extends string>({
           >
             {item.icon}
             {item.label}
-            {item.badge ? (
-              <span className="bg-primary text-primary-foreground inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-4 font-semibold">
-                {item.badge}
+            {item.badge !== undefined ? (
+              <span
+                aria-hidden={!item.badge}
+                className="bg-primary text-primary-foreground inline-flex w-6 items-center justify-center rounded-full px-1 text-[10px] leading-4 font-semibold aria-hidden:invisible"
+              >
+                {item.badge > 99 ? "99+" : item.badge}
               </span>
             ) : null}
           </button>
@@ -129,5 +132,9 @@ export function PageShell({ children, className }: { children: ReactNode; classN
 
 /** 页面主体：唯一的滚动容器；内容放得下时不出现滚动条。 */
 export function PageBody({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn("min-h-0 flex-1 overflow-y-auto", className)}>{children}</div>
+  return (
+    <div className={cn("min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto", className)}>
+      {children}
+    </div>
+  )
 }

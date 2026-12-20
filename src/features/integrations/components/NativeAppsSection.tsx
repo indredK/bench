@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Native Apps Section / 自用原生应用: 只做渲染.
  *
@@ -87,28 +88,31 @@ export function NativeAppsSection({
       </details>
 
       {error && (
-        <div
-          role="alert"
-          className="border-destructive/30 bg-destructive/5 text-destructive rounded border p-3 text-sm"
-        >
-          <p>
-            {error.remote
-              ? t("integrations.nativeApps.checkFailed")
-              : t("integrations.nativeApps.loadFailed")}
-          </p>
-          <p className="mt-1 font-mono text-xs break-all opacity-80">
-            [{error.code}] {error.message}
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-2"
-            disabled={blocked}
-            onClick={error.remote ? checkVersions : refresh}
+        <FloatingNotice>
+          {" "}
+          <div
+            role="alert"
+            className="border-destructive/30 bg-destructive/5 text-destructive rounded border p-3 text-sm"
           >
-            {t("integrations.retry")}
-          </Button>
-        </div>
+            <p>
+              {error.remote
+                ? t("integrations.nativeApps.checkFailed")
+                : t("integrations.nativeApps.loadFailed")}
+            </p>
+            <p className="mt-1 font-mono text-xs break-all opacity-80">
+              [{error.code}] {error.message}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              disabled={blocked}
+              onClick={error.remote ? checkVersions : refresh}
+            >
+              {t("integrations.retry")}
+            </Button>
+          </div>
+        </FloatingNotice>
       )}
 
       {loading && apps.length === 0 && !error ? (
@@ -188,9 +192,9 @@ export function NativeAppsSection({
                     )}
                   </div>
                 </div>
-                {app.supported && !app.conflict && (app.installed || checked) && (
+                {app.supported && !app.conflict && (
                   <div
-                    className="text-muted-foreground flex flex-wrap gap-x-3 text-xs [overflow-wrap:anywhere] tabular-nums"
+                    className="text-muted-foreground flex h-9 flex-wrap gap-x-3 overflow-y-auto text-xs [overflow-wrap:anywhere] tabular-nums"
                     role="status"
                   >
                     {app.installed && (
