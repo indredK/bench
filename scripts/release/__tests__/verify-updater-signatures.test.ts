@@ -16,7 +16,7 @@ function makeMinisignFixture(alg: "ED" | "Ed" = "ED") {
   const rawPub = spki.subarray(spki.length - 32)
   const keyId = crypto.randomBytes(8)
 
-  const pubBinary = Buffer.concat([Buffer.from("RW", "ascii"), keyId, rawPub])
+  const pubBinary = Buffer.concat([Buffer.from("Ed", "ascii"), keyId, rawPub])
   const pubText = `untrusted comment: test pubkey\n${pubBinary.toString("base64")}\n`
   const pubkeyB64 = Buffer.from(pubText, "utf8").toString("base64")
 

@@ -28,7 +28,7 @@ export function decodeMinisignPubkey(pubkeyB64) {
   const keyLine = lines.find((line) => !line.startsWith("untrusted comment:"))
   if (!keyLine) throw new Error("Invalid minisign pubkey: missing key line")
   const raw = Buffer.from(keyLine, "base64")
-  if (raw.length !== 42 || raw.subarray(0, 2).toString("ascii") !== "RW") {
+  if (raw.length !== 42 || raw.subarray(0, 2).toString("ascii") !== "Ed") {
     throw new Error(`Invalid minisign pubkey binary format (len=${raw.length})`)
   }
   const keyId = raw.subarray(2, 10)
