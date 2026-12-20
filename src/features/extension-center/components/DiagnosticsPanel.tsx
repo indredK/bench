@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -71,12 +72,16 @@ export function DiagnosticsPanel() {
         </Button>
       </div>
       {error ? (
-        <div className="rounded border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          <p className="font-mono text-xs">
-            [{error.code}] {error.message}
-          </p>
-        </div>
-      ) : data ? (
+        <FloatingNotice>
+          {" "}
+          <div className="rounded border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+            <p className="font-mono text-xs">
+              [{error.code}] {error.message}
+            </p>
+          </div>
+        </FloatingNotice>
+      ) : null}
+      {data ? (
         <>
           <DiagnosticsList
             title={t("extensionCenter.diagnostics.audit")}
@@ -89,7 +94,7 @@ export function DiagnosticsPanel() {
             emptyText={t("extensionCenter.diagnostics.empty")}
           />
         </>
-      ) : (
+      ) : error ? null : (
         <p className="text-muted-foreground text-sm">{t("extensionCenter.loading")}</p>
       )}
     </div>

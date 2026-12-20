@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Account column / 账号栏: accounts of the selected station with reorder.
  */
@@ -229,9 +230,9 @@ export function AccountColumn({
         }
       />
       {error && (
-        <div className="px-2 pt-2">
+        <FloatingNotice dismissible={false}>
           <InlineErrorBar message={error} onRetry={onRetryError} onDismiss={onDismissError} />
-        </div>
+        </FloatingNotice>
       )}
       <AccountListScrollShell virtualized={shouldVirtualize}>
         {!station ? (

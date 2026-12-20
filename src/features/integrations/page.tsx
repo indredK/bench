@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Integrations / 跨端接入: Bench 与「桌面应用之外」的连接.
  *
@@ -43,17 +44,23 @@ export default function IntegrationsPage() {
       />
       <PageBody>
         {bridge.error && bridge.status === null ? (
-          <div className="mb-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-            <p>{t("integrations.statusError")}</p>
-            <p className="mt-1 font-mono text-xs break-all opacity-80">
-              [{bridge.error.code}] {bridge.error.message}
-            </p>
-          </div>
+          <FloatingNotice>
+            {" "}
+            <div className="mb-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              <p>{t("integrations.statusError")}</p>
+              <p className="mt-1 font-mono text-xs break-all opacity-80">
+                [{bridge.error.code}] {bridge.error.message}
+              </p>
+            </div>
+          </FloatingNotice>
         ) : null}
         {bridge.status && !bridge.status.hostBinFound ? (
-          <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-            {t("integrations.hostMissing")}
-          </div>
+          <FloatingNotice>
+            {" "}
+            <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              {t("integrations.hostMissing")}
+            </div>
+          </FloatingNotice>
         ) : null}
         <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <BrowserExtensionSection

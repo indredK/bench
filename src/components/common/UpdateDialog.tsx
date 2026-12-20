@@ -453,7 +453,7 @@ export function UpdateDialog({
         }
       }}
     >
-      <DialogContent className="max-h-[min(85vh,720px)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-[640px]">
+      <DialogContent className="h-[min(85vh,560px)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-[640px]">
         <DialogHeader className="pr-8">
           <DialogTitle>{t("updater.title")}</DialogTitle>
           <DialogDescription className="sr-only">{dialogDescription}</DialogDescription>
@@ -464,13 +464,15 @@ export function UpdateDialog({
           wrapperClassName="flex min-w-0 min-h-0 flex-1"
         >
           <div className="min-w-0 space-y-4">
-            {statusAlert && (
-              <Alert variant={statusAlert.variant} className="px-3 py-3">
-                {statusAlert.icon}
-                <AlertTitle>{statusAlert.title}</AlertTitle>
-                <AlertDescription>{statusAlert.description}</AlertDescription>
-              </Alert>
-            )}
+            <div className="h-24 overflow-y-auto">
+              {statusAlert && (
+                <Alert variant={statusAlert.variant} className="px-3 py-3">
+                  {statusAlert.icon}
+                  <AlertTitle>{statusAlert.title}</AlertTitle>
+                  <AlertDescription>{statusAlert.description}</AlertDescription>
+                </Alert>
+              )}
+            </div>
 
             <div className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm">
               <div className="flex items-start justify-between gap-3">

@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Page View / 页面视图: 只组合标题栏、工作区、L2 导航与能力包对话框.
  *
@@ -121,9 +122,11 @@ export default function NetworkProbePage({ feature }: { feature?: FeatureDescrip
               </div>
 
               {errorText ? (
-                <div className="border-destructive/40 bg-destructive/5 text-destructive shrink-0 rounded-md border px-3 py-2 text-sm">
-                  {errorText}
-                </div>
+                <FloatingNotice key={errorText}>
+                  <div className="border-destructive/40 bg-destructive/5 text-destructive shrink-0 rounded-md border px-3 py-2 text-sm">
+                    {errorText}
+                  </div>
+                </FloatingNotice>
               ) : null}
 
               {c.l1Id === "security" ? (

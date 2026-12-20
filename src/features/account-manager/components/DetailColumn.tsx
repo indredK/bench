@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Detail column / 详情栏: station + account detail, password reveal, auth profile.
  */
@@ -220,9 +221,9 @@ function SelectionDetails({
       />
       <div className="flex min-h-0 flex-1 flex-col">
         {error && (
-          <div className="px-2 pt-2">
+          <FloatingNotice dismissible={false}>
             <InlineErrorBar message={error} onRetry={onRetryError} onDismiss={onDismissError} />
-          </div>
+          </FloatingNotice>
         )}
         {station ? (
           <Tabs
@@ -814,11 +815,13 @@ function AuthProfilePanel({
         </Select>
       </div>
 
-      {isOverridden && (
-        <div className="rounded border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 text-[10px] text-amber-600">
-          {t("accountManager.sessionManager.authProfile.strategyManualOverride")}
-        </div>
-      )}
+      <div className="h-9 overflow-y-auto">
+        {isOverridden && (
+          <div className="rounded border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 text-[10px] text-amber-600">
+            {t("accountManager.sessionManager.authProfile.strategyManualOverride")}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

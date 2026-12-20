@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /** Globalping ping/http controls; IPC and business state arrive through controller props. */
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -259,9 +260,12 @@ export function GlobalpingMeasurementPanel({
             </span>
           </div>
           {result.failureCode && FAILURE_KEYS.includes(result.failureCode) ? (
-            <p role="alert" className="text-destructive text-xs">
-              {t(`networkProbe.nodes.globalpingFailures.${result.failureCode}`)}
-            </p>
+            <FloatingNotice>
+              {" "}
+              <p role="alert" className="text-destructive text-xs">
+                {t(`networkProbe.nodes.globalpingFailures.${result.failureCode}`)}
+              </p>
+            </FloatingNotice>
           ) : null}
           {quotaDetails ? <p className="text-muted-foreground text-xs">{quotaDetails}</p> : null}
           <ul className="space-y-2 text-sm">

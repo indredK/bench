@@ -512,11 +512,13 @@ export function SettingsDialog({
                     <p className="text-muted-foreground text-xs">
                       {t("appearanceBackground.hint")}
                     </p>
-                    {backgroundError && (
-                      <p role="alert" className="text-destructive text-xs">
-                        {backgroundError}
-                      </p>
-                    )}
+                    <div className="h-8 overflow-y-auto">
+                      {backgroundError && (
+                        <p role="alert" className="text-destructive text-xs">
+                          {backgroundError}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   <div className="border-border border-t" />

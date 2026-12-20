@@ -1,3 +1,4 @@
+import { CatalogToolbar, CatalogEmpty, useCatalogFilter } from "@/components/common/CatalogToolbar"
 /**
  * Feature Page / 功能页面: compose controller & view; 只做装配.
  *
@@ -57,6 +58,30 @@ export default function CommandCenter({ feature }: { feature?: FeatureDescriptor
     [market.market],
   )
 
+  const filter = useCatalogFilter(tab)
+  const cards = controller.cards.filter((c) =>
+    filter.matches(
+      updatableIds.has(c.id),
+      c.title,
+      c.description,
+      c.id,
+      c.kind,
+      t(`commandCenter.kind.${c.kind}`),
+      c.command,
+    ),
+  )
+  const commands = (market.market?.commands ?? []).filter((c) =>
+    filter.matches(
+      c.upgradable,
+      c.title,
+      c.description,
+      c.id,
+      c.kind,
+      t(`commandCenter.kind.${c.kind}`),
+    ),
+  )
+  const total = tab === "mine" ? controller.cards.length : (market.market?.commands.length ?? 0)
+  const count = tab === "mine" ? cards.length : commands.length
   const handleAdd = useCallback(() => {
     setEditorCard(controller.createDraft())
   }, [controller])
@@ -246,7 +271,7 @@ export default function CommandCenter({ feature }: { feature?: FeatureDescriptor
                 variant="outline"
                 size="sm"
                 onClick={() => void market.refresh()}
-                disabled={market.loading}
+                disabled={market.loading || market.busyId !== null}
               >
                 {market.loading ? (
                   <Loader2 size={14} className="animate-spin" />
@@ -258,34 +283,42 @@ export default function CommandCenter({ feature }: { feature?: FeatureDescriptor
             )
           }
         />
+        <CatalogToolbar filter={filter} count={count} total={total} />
         <PageBody>
-          {tab === "mine" ? (
-            <CommandCenterPageContent
-              cards={controller.cards}
-              loading={controller.loading}
-              error={controller.error}
-              runningIds={controller.runningIds}
-              onAdd={handleAdd}
-              onEdit={setEditorCard}
-              onRun={handleRunRequest}
-              onDelete={setConfirmDelete}
-              onExpand={(card) => setExpandedId(card.id)}
-              onTerminate={cancelRun}
-              onReorder={handleReorder}
-              onDismissError={controller.clearError}
-              hasResult={hasResult}
-              updatableIds={updatableIds}
-            />
+          {filter.active && total > 0 && !count ? (
+            <CatalogEmpty filter={filter} />
           ) : (
-            <CommandMarketPanel
-              listing={market.market}
-              loading={market.loading}
-              error={market.error}
-              busyId={market.busyId}
-              onRefresh={() => void market.refresh()}
-              onInstall={(entry) => void market.install(entry)}
-              onUninstall={setConfirmUninstall}
-            />
+            <>
+              {tab === "mine" ? (
+                <CommandCenterPageContent
+                  cards={cards}
+                  dragDisabled={filter.active}
+                  loading={controller.loading}
+                  error={controller.error}
+                  runningIds={controller.runningIds}
+                  onAdd={handleAdd}
+                  onEdit={setEditorCard}
+                  onRun={handleRunRequest}
+                  onDelete={setConfirmDelete}
+                  onExpand={(card) => setExpandedId(card.id)}
+                  onTerminate={cancelRun}
+                  onReorder={handleReorder}
+                  onDismissError={controller.clearError}
+                  hasResult={hasResult}
+                  updatableIds={updatableIds}
+                />
+              ) : (
+                <CommandMarketPanel
+                  listing={market.market ? { ...market.market, commands } : null}
+                  loading={market.loading}
+                  error={market.error}
+                  busyId={market.busyId}
+                  onRefresh={() => void market.refresh()}
+                  onInstall={(entry) => void market.install(entry)}
+                  onUninstall={setConfirmUninstall}
+                />
+              )}
+            </>
           )}
         </PageBody>
       </PageShell>

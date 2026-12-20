@@ -43,7 +43,12 @@ export function useCommandMarketController({ onCardsChanged }: { onCardsChanged:
 
   const install = useCallback(
     async (summary: MarketCommandSummary) => {
-      if (actingRef.current) return
+      if (
+        actingRef.current ||
+        fetchingRef.current ||
+        useCommandCenterStore.getState().market?.localStoreError
+      )
+        return
       actingRef.current = true
       setBusyId(summary.id)
       try {
@@ -67,7 +72,12 @@ export function useCommandMarketController({ onCardsChanged }: { onCardsChanged:
 
   const uninstall = useCallback(
     async (summary: MarketCommandSummary) => {
-      if (actingRef.current) return false
+      if (
+        actingRef.current ||
+        fetchingRef.current ||
+        useCommandCenterStore.getState().market?.localStoreError
+      )
+        return false
       actingRef.current = true
       setBusyId(summary.id)
       try {

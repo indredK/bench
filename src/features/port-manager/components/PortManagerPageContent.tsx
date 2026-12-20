@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Feature View / 功能视图: render from props/state; 只负责功能界面.
  */
@@ -142,25 +143,27 @@ export function PortManagerPageContent({
             onAddPort={onAddCommonPort}
           />
 
-          {portHistory.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-muted-foreground text-xs">{t("portManager.history")}:</span>
-              {portHistory.map((port) => (
-                <Button
-                  key={port}
-                  variant="outline"
-                  size="sm"
-                  className="h-7 rounded-lg px-2 text-xs"
-                  onClick={() => onAddCommonPort(port)}
-                  disabled={killing || portStates.some((ps) => ps.port === port)}
-                >
-                  {port}
-                </Button>
-              ))}
-            </div>
-          )}
+          <div className="h-8 overflow-x-auto">
+            {portHistory.length > 0 && (
+              <div className="flex w-max items-center gap-1.5">
+                <span className="text-muted-foreground text-xs">{t("portManager.history")}:</span>
+                {portHistory.map((port) => (
+                  <Button
+                    key={port}
+                    variant="outline"
+                    size="sm"
+                    className="h-7 rounded-lg px-2 text-xs"
+                    onClick={() => onAddCommonPort(port)}
+                    disabled={killing || portStates.some((ps) => ps.port === port)}
+                  >
+                    {port}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
 
-          <div className="bg-muted/30 max-h-40 min-h-20 overflow-y-auto rounded-lg border p-1.5">
+          <div className="bg-muted/30 h-24 overflow-y-auto rounded-lg border p-1.5">
             {portStates.length === 0 ? (
               <div className="flex min-h-[44px] items-center justify-center p-2">
                 <p className="text-muted-foreground text-center text-[13px]">
@@ -187,24 +190,27 @@ export function PortManagerPageContent({
       </Card>
 
       {error && (
-        <Alert variant="destructive">
-          <AlertDescription className="flex items-center justify-between">
-            <span>{error}</span>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={onClearError}
-                  aria-label={t("portManager.dismissError")}
-                >
-                  <X size={13} />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t("portManager.dismissError")}</TooltipContent>
-            </Tooltip>
-          </AlertDescription>
-        </Alert>
+        <FloatingNotice dismissible={false}>
+          {" "}
+          <Alert variant="destructive">
+            <AlertDescription className="flex items-center justify-between">
+              <span>{error}</span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    onClick={onClearError}
+                    aria-label={t("portManager.dismissError")}
+                  >
+                    <X size={13} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t("portManager.dismissError")}</TooltipContent>
+              </Tooltip>
+            </AlertDescription>
+          </Alert>
+        </FloatingNotice>
       )}
 
       <Card className="flex flex-1 flex-col overflow-hidden">

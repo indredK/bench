@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Feature UI / 功能界面: overview panel for basic L1.
  */
@@ -66,9 +67,12 @@ export function OverviewPanel({
       }
     >
       {errors.summary ? (
-        <p role="alert" className="text-destructive text-xs">
-          {t("networkProbe.overview.refreshFailed", { message: errors.summary })}
-        </p>
+        <FloatingNotice>
+          {" "}
+          <p role="alert" className="text-destructive text-xs">
+            {t("networkProbe.overview.refreshFailed", { message: errors.summary })}
+          </p>
+        </FloatingNotice>
       ) : null}
       {!summary && !loading ? (
         <p className="text-muted-foreground text-sm">{t("networkProbe.overview.empty")}</p>

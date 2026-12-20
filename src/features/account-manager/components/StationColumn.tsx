@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Station column / 站点栏: list of relay stations with reorder + toolbar.
  */
@@ -121,9 +122,9 @@ export function StationColumn({
         }
       />
       {error && (
-        <div className="px-2 pt-2">
+        <FloatingNotice dismissible={false}>
           <InlineErrorBar message={error} onRetry={onRetryError} onDismiss={onDismissError} />
-        </div>
+        </FloatingNotice>
       )}
       <ScrollableArea className="min-h-0 flex-1 p-3" wrapperClassName="flex min-h-0 flex-1">
         {stations.length === 0 ? (

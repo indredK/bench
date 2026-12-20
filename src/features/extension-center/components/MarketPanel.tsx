@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Market Panel / 插件市场: 只做渲染.
  *
@@ -84,25 +85,31 @@ export function MarketPanel({
   return (
     <div className="flex flex-col gap-2">
       {error ? (
-        <p className="text-xs text-red-700">
-          {t("extensionCenter.market.refreshFailed")}：
-          <span className="font-mono">
-            [{error.code}] {error.message}
-          </span>
-        </p>
+        <FloatingNotice>
+          {" "}
+          <p className="text-xs text-red-700">
+            {t("extensionCenter.market.refreshFailed")}：
+            <span className="font-mono">
+              [{error.code}] {error.message}
+            </span>
+          </p>
+        </FloatingNotice>
       ) : null}
 
       {listing?.revokedHits.length ? (
-        <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-          <p className="font-semibold">{t("extensionCenter.market.revokedBanner")}</p>
-          <ul className="mt-1 list-inside list-disc text-xs">
-            {listing.revokedHits.map((hit) => (
-              <li key={hit.id}>
-                {hit.id} @ {hit.version} — {hit.reason}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <FloatingNotice>
+          {" "}
+          <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+            <p className="font-semibold">{t("extensionCenter.market.revokedBanner")}</p>
+            <ul className="mt-1 list-inside list-disc text-xs">
+              {listing.revokedHits.map((hit) => (
+                <li key={hit.id}>
+                  {hit.id} @ {hit.version} — {hit.reason}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </FloatingNotice>
       ) : null}
 
       {extensions.length === 0 ? (
@@ -216,25 +223,10 @@ function MarketRow({
           </Badge>
         ) : null}
       </div>
-      <div className="flex flex-wrap justify-end gap-1">
+      <div className="flex justify-end gap-1 [&_button]:px-2">
         {local?.enabled && local.compatible && !revoked && (
           <Button variant="outline" size="sm" disabled={blocked} onClick={() => onOpen(local.id)}>
             {t("extensionCenter.open")}
-          </Button>
-        )}
-        {latest && action && (
-          <Button
-            variant={action === "reinstall" ? "outline" : "default"}
-            size="sm"
-            disabled={blocked || busy}
-            onClick={() => onInstall(entry.id, latest.version)}
-          >
-            {busy ? <Loader2 size={14} className="animate-spin" /> : null}
-            {action === "update"
-              ? t("extensionCenter.market.update")
-              : action === "reinstall"
-                ? t("extensionCenter.market.reinstall")
-                : t("extensionCenter.market.install")}
           </Button>
         )}
         {local && (
@@ -246,6 +238,21 @@ function MarketRow({
             onClick={() => onUninstall(local)}
           >
             {t("extensionCenter.uninstall")}
+          </Button>
+        )}
+        {latest && action && (
+          <Button
+            variant={action === "reinstall" ? "outline" : "default"}
+            size="sm"
+            aria-busy={busy}
+            disabled={blocked || busy}
+            onClick={() => onInstall(entry.id, latest.version)}
+          >
+            {action === "update"
+              ? t("extensionCenter.market.update")
+              : action === "reinstall"
+                ? t("extensionCenter.market.reinstall")
+                : t("extensionCenter.market.install")}
           </Button>
         )}
         {!latest && <Badge variant="outline">{t("extensionCenter.market.yanked")}</Badge>}

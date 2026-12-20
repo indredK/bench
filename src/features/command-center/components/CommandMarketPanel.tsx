@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Command Market Panel / 命令市场: 只做渲染.
  *
@@ -88,18 +89,24 @@ export function CommandMarketPanel({
   return (
     <div className="flex flex-col gap-2">
       {listing?.localStoreError ? (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-          <div className="min-w-0">
-            <p className="font-medium">{t("commandCenter.market.localStoreError")}</p>
-            <p className="font-mono break-all opacity-80">{listing.localStoreError}</p>
+        <FloatingNotice>
+          {" "}
+          <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <p className="font-medium">{t("commandCenter.market.localStoreError")}</p>
+              <p className="font-mono break-all opacity-80">{listing.localStoreError}</p>
+            </div>
           </div>
-        </div>
+        </FloatingNotice>
       ) : null}
       {error ? (
-        <p className="text-xs text-red-700 dark:text-red-300">
-          {t("commandCenter.market.refreshFailed")}：<span className="font-mono">{error}</span>
-        </p>
+        <FloatingNotice>
+          {" "}
+          <p className="text-xs text-red-700 dark:text-red-300">
+            {t("commandCenter.market.refreshFailed")}：<span className="font-mono">{error}</span>
+          </p>
+        </FloatingNotice>
       ) : null}
 
       {commands.length === 0 ? (
@@ -109,7 +116,7 @@ export function CommandMarketPanel({
         </div>
       ) : (
         <div className="overflow-hidden rounded-lg border">
-          <div className="bg-muted/50 text-muted-foreground grid grid-cols-[minmax(0,1fr)_6.5rem_9rem_5.5rem_11rem] items-center gap-3 px-4 py-2 text-xs font-medium">
+          <div className="bg-muted/50 text-muted-foreground grid grid-cols-[minmax(0,1fr)_5.5rem_8rem_6rem_11rem] items-center gap-3 px-4 py-2 text-xs font-medium">
             <span>{t("commandCenter.market.col.name")}</span>
             <span>{t("commandCenter.market.col.kind")}</span>
             <span>{t("commandCenter.market.col.version")}</span>
@@ -118,12 +125,12 @@ export function CommandMarketPanel({
           </div>
           {commands.map((entry) => {
             const busy = busyId === entry.id
-            const anyBusy = busyId !== null
+            const anyBusy = busyId !== null || loading || Boolean(listing?.localStoreError)
             const canUninstall = entry.installedVersion !== null
             return (
               <div
                 key={entry.id}
-                className="grid grid-cols-[minmax(0,1fr)_6.5rem_9rem_5.5rem_11rem] items-center gap-3 border-t px-4 py-2.5"
+                className="grid grid-cols-[minmax(0,1fr)_5.5rem_8rem_6rem_11rem] items-center gap-3 border-t px-4 py-2.5"
               >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium" title={entry.title}>
@@ -141,7 +148,7 @@ export function CommandMarketPanel({
                 </span>
                 <VersionCell entry={entry} />
                 <StatusBadge entry={entry} />
-                <div className="flex justify-end gap-1.5">
+                <div className="flex justify-end gap-1.5 [&_button]:px-2">
                   {!entry.installed || entry.upgradable ? (
                     <Button size="sm" disabled={anyBusy} onClick={() => onInstall(entry)}>
                       {busy ? <Loader2 size={14} className="animate-spin" /> : null}

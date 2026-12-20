@@ -55,7 +55,14 @@ export function useMarketController() {
   const prepareInstall = useCallback(
     async (extensionId: string, version: string) => {
       const state = useExtensionCenterStore.getState()
-      if (state.busyIds.length || state.pendingPreview || state.loading || state.error) return
+      if (
+        state.busyIds.length ||
+        state.pendingPreview ||
+        state.loading ||
+        state.marketLoading ||
+        state.error
+      )
+        return
       const key = `${extensionId}@${version}`
       setBusy(key, true)
       try {

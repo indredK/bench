@@ -1,4 +1,11 @@
 {
+  "catalog": {
+    "search": "Search by name, description or ID",
+    "clear": "Clear search",
+    "updates": "Updates only",
+    "noResults": "No matching results",
+    "reset": "Reset filters"
+  },
   "sidebar": {
     "title": "DevTools",
     "subtitle": "Cross-platform utilities",

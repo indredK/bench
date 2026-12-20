@@ -69,7 +69,7 @@ pub fn run() {
     #[cfg(not(any(target_os = "windows", all(target_os = "macos", not(debug_assertions)))))]
     let builder = tauri::Builder::default();
 
-    builder
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -91,12 +91,6 @@ pub fn run() {
             extension_root_slot.clone(),
         ))
         .setup(|app| {
-            // macOS：启动即驻留托盘（D-019 静默启动扩展为一切启动方式）。
-            // 自启动与手动打开都不显示窗口、不驻留程序坞；主窗口由托盘图标
-            // 点击唤出（tray.rs show_main_window）。Accessory 策略隐藏 Dock 图标。
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-
             // 探测是否由登录项(隐藏)启动; 缓存供前端决定是否后台运行。
             // 仅读取启动参数(--hidden), 不做任何可能触发 TCC 授权弹窗的子进程调用。
             let launched_at_login =
@@ -330,48 +324,54 @@ pub fn run() {
             )));
             context
         })
-        .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            match event {
-                tauri::RunEvent::Exit => {
-                    // 清掉浏览器扩展本地桥描述文件：留下过期的端口与 token 会让
-                    // 扩展白跑一次连接失败（虽然它会自动重取，但尽快收敛更好）。
-                    account_manager::browser_bridge::remove_descriptor(app_handle);
-                    sleep_inhibitor::commands::cleanup_on_exit();
-                }
-                // macOS: 登录项静默启动后应用以 Regular 策略驻留程序坞(窗口隐藏),
-                // 点击 Dock 图标唤出主窗口; 有可见窗口时交给 AppKit 原生激活行为。
-                #[cfg(target_os = "macos")]
-                tauri::RunEvent::Reopen {
-                    has_visible_windows,
-                    ..
-                } => {
-                    if !has_visible_windows {
-                        crate::tray::show_main_window(app_handle);
-                    }
-                }
-                tauri::RunEvent::ExitRequested { .. } => {
-                    // Session Manager: 退出前持久化所有活跃 session
-                    // NOTE: 同 setup，AccountManagerState 不可 Clone，改为在 block 内通过 handle 取引用。
-                    let handle = app_handle.clone();
-                    tauri::async_runtime::block_on(async move {
-                        let state = handle.state::<AccountManagerState>();
-                        match account_manager::session::persist_all_sessions_on_exit(
-                            &handle, &state,
-                        )
-                        .await
-                        {
-                            Ok(persisted) => eprintln!(
-                                "[account_manager] exit: persisted {persisted} session(s)"
-                            ),
-                            Err(error) => {
-                                eprintln!("[account_manager] exit session flush failed: {error}")
-                            }
-                        }
-                    });
-                    sleep_inhibitor::commands::cleanup_on_exit();
-                }
-                _ => {}
+        .expect("error while building tauri application");
+
+    // 与 Info.plist 的 LSUIElement 配合，在事件循环首次应用策略前设置，避免 Dock 闪现。
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        app
+    };
+    app.run(|app_handle, event| {
+        match event {
+            tauri::RunEvent::Exit => {
+                // 清掉浏览器扩展本地桥描述文件：留下过期的端口与 token 会让
+                // 扩展白跑一次连接失败（虽然它会自动重取，但尽快收敛更好）。
+                account_manager::browser_bridge::remove_descriptor(app_handle);
+                sleep_inhibitor::commands::cleanup_on_exit();
             }
-        });
+            // macOS: 再次打开已驻留菜单栏的应用时恢复主窗口。
+            // 有可见窗口时交给 AppKit 原生激活行为。
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } => {
+                if !has_visible_windows {
+                    crate::tray::show_main_window(app_handle);
+                }
+            }
+            tauri::RunEvent::ExitRequested { .. } => {
+                // Session Manager: 退出前持久化所有活跃 session
+                // NOTE: 同 setup，AccountManagerState 不可 Clone，改为在 block 内通过 handle 取引用。
+                let handle = app_handle.clone();
+                tauri::async_runtime::block_on(async move {
+                    let state = handle.state::<AccountManagerState>();
+                    match account_manager::session::persist_all_sessions_on_exit(&handle, &state)
+                        .await
+                    {
+                        Ok(persisted) => {
+                            eprintln!("[account_manager] exit: persisted {persisted} session(s)")
+                        }
+                        Err(error) => {
+                            eprintln!("[account_manager] exit session flush failed: {error}")
+                        }
+                    }
+                });
+                sleep_inhibitor::commands::cleanup_on_exit();
+            }
+            _ => {}
+        }
+    });
 }

@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Page Content / 页面内容: render card grid & toolbar; 只做渲染.
  *
@@ -128,6 +129,7 @@ function CommandCardTile({
       )}
       onClick={() => onExpand(card)}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault()
           onExpand(card)
@@ -145,7 +147,7 @@ function CommandCardTile({
           aria-label={t("commandCenter.reorder")}
           title={t("commandCenter.reorder")}
           onClick={(e) => e.stopPropagation()}
-          className="text-muted-foreground/40 hover:text-muted-foreground mt-0.5 -ml-1 inline-flex shrink-0 cursor-grab touch-none items-center justify-center transition active:cursor-grabbing"
+          className="text-muted-foreground/40 hover:text-muted-foreground mt-0.5 -ml-1 inline-flex shrink-0 cursor-grab touch-none items-center justify-center transition active:cursor-grabbing aria-disabled:invisible"
         >
           <GripVertical size={13} />
         </span>
@@ -155,7 +157,9 @@ function CommandCardTile({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <h3 className="flex min-w-0 items-center gap-1.5 truncate text-sm font-medium">
-              <span className="truncate">{card.title}</span>
+              <span title={card.title} className="truncate">
+                {card.title}
+              </span>
               {card.market && (
                 <span
                   title={t(
@@ -295,6 +299,7 @@ export function CommandCenterPageContent({
   onDelete,
   onExpand,
   onTerminate,
+  dragDisabled,
   onReorder,
   onDismissError,
   hasResult,
@@ -310,6 +315,7 @@ export function CommandCenterPageContent({
   onDelete: (card: CommandCard) => void
   onExpand: (card: CommandCard) => void
   onTerminate: () => void
+  dragDisabled?: boolean
   onReorder: (orderedIds: string[]) => void
   onDismissError: () => void
   hasResult: (id: string) => boolean
@@ -328,7 +334,7 @@ export function CommandCenterPageContent({
   const handleDragEnd = (event: DragEndEvent) => {
     setActiveId(null)
     const { active, over } = event
-    if (!over || active.id === over.id) return
+    if (dragDisabled || !over || active.id === over.id) return
     const ids = cards.map((c) => c.id)
     const from = ids.indexOf(String(active.id))
     const to = ids.indexOf(String(over.id))
@@ -344,17 +350,20 @@ export function CommandCenterPageContent({
   return (
     <div className="space-y-3">
       {error && (
-        <Alert variant="destructive" className="flex items-center">
-          <AlertDescription className="flex-1">{error}</AlertDescription>
-          <button
-            type="button"
-            aria-label={t("common.close")}
-            onClick={onDismissError}
-            className="text-destructive/70 hover:bg-destructive/10 hover:text-destructive ml-auto shrink-0 rounded p-0.5 transition"
-          >
-            <XCircle size={14} />
-          </button>
-        </Alert>
+        <FloatingNotice dismissible={false}>
+          {" "}
+          <Alert variant="destructive" className="flex items-center">
+            <AlertDescription className="flex-1">{error}</AlertDescription>
+            <button
+              type="button"
+              aria-label={t("common.close")}
+              onClick={onDismissError}
+              className="text-destructive/70 hover:bg-destructive/10 hover:text-destructive ml-auto shrink-0 rounded p-0.5 transition"
+            >
+              <XCircle size={14} />
+            </button>
+          </Alert>
+        </FloatingNotice>
       )}
 
       {loading && cards.length === 0 ? (
@@ -380,10 +389,11 @@ export function CommandCenterPageContent({
           onDragCancel={() => setActiveId(null)}
         >
           <SortableContext items={cards.map((c) => c.id)} strategy={rectSortingStrategy}>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
               {cards.map((card) => (
                 <CommandCardTile
                   key={card.id}
+                  dragDisabled={dragDisabled}
                   card={card}
                   running={runningIds.has(card.id)}
                   onRun={onRun}

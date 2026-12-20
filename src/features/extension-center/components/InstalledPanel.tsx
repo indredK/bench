@@ -1,3 +1,4 @@
+import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Installed Panel / 已安装插件: 只做渲染.
  *
@@ -13,11 +14,13 @@ import type { AppErrorShape } from "@/lib/tauri/errors"
 
 import { selectMetadata, useResolvedLocale } from "../lib/metadata"
 
-const GRID = "grid-cols-[minmax(9rem,1fr)_9rem_4.5rem_6.5rem_17rem] min-w-[51rem]"
+const GRID =
+  "min-w-[42rem] grid-cols-[minmax(0,1fr)_8rem_6rem_18rem] @min-[48rem]:grid-cols-[minmax(0,1fr)_8rem_5rem_6rem_18rem]"
 
 export function InstalledPanel({
   items,
   loading,
+  marketLoading,
   error,
   busyIds,
   updates,
@@ -32,6 +35,7 @@ export function InstalledPanel({
 }: {
   items: ExtensionSummary[]
   loading: boolean
+  marketLoading?: boolean
   error: AppErrorShape | null
   busyIds: string[]
   /** id → 市场上可更新到的版本。 */
@@ -57,7 +61,7 @@ export function InstalledPanel({
       </div>
     )
   }
-  if (error) {
+  if (error && !items.length) {
     return (
       <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
         <p>{t("extensionCenter.loadFailed")}</p>
@@ -83,22 +87,32 @@ export function InstalledPanel({
   }
 
   return (
-    <div className="overflow-x-auto rounded-lg border">
+    <div className="@container overflow-x-auto rounded-lg border">
+      {error && (
+        <FloatingNotice>
+          <p role="alert" className="text-destructive text-xs">
+            {t("extensionCenter.loadFailed")} · {error.message}
+          </p>
+          <Button variant="outline" size="sm" onClick={onRefresh}>
+            {t("extensionCenter.retry")}
+          </Button>
+        </FloatingNotice>
+      )}
       <div
-        className={`bg-muted/50 text-muted-foreground grid ${GRID} items-center gap-3 px-4 py-2 text-xs font-medium`}
+        className={`bg-muted/50 text-muted-foreground grid ${GRID} items-center gap-2 px-3 py-2 text-xs font-medium`}
       >
         <span>{t("extensionCenter.name")}</span>
         <span>{t("extensionCenter.version")}</span>
-        <span>{t("extensionCenter.distributionLabel")}</span>
+        <span className="hidden @min-[48rem]:inline">{t("extensionCenter.distributionLabel")}</span>
         <span>{t("extensionCenter.status")}</span>
         <span className="text-right">{t("extensionCenter.actions")}</span>
       </div>
       {items.map((item) => {
-        const busy = busyIds.length > 0
+        const busy = loading || Boolean(error) || busyIds.length > 0
         const target = updates[item.id]
         const preparing = updating(item.id, target ?? item.version)
         return (
-          <div key={item.id} className={`grid ${GRID} items-center gap-3 border-t px-4 py-2.5`}>
+          <div key={item.id} className={`grid ${GRID} items-center gap-2 border-t px-3 py-2.5`}>
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">
                 {selectMetadata(locale, { zh: item.displayZh, en: item.displayEn }, item.id)}
@@ -116,7 +130,7 @@ export function InstalledPanel({
                 item.version
               )}
             </span>
-            <Badge variant="outline">
+            <Badge variant="outline" className="hidden @min-[48rem]:inline-flex">
               {item.distribution === "bundled"
                 ? t("extensionCenter.distribution.bundled")
                 : t("extensionCenter.distribution.market")}
@@ -136,19 +150,17 @@ export function InstalledPanel({
                 <Badge variant="destructive">{t("extensionCenter.incompatible")}</Badge>
               )}
             </div>
-            <div className="flex flex-wrap justify-end gap-1.5">
-              {target || repairs.has(item.id) ? (
+            <div className="flex justify-end gap-1 [&_button]:px-2">
+              {target && (
                 <Button
                   size="sm"
-                  disabled={busy || preparing}
-                  onClick={() => onUpdate(item.id, target ?? item.version)}
+                  aria-busy={preparing}
+                  disabled={busy || preparing || marketLoading}
+                  onClick={() => onUpdate(item.id, target)}
                 >
-                  {preparing ? <Loader2 size={14} className="animate-spin" /> : null}
-                  {target
-                    ? t("extensionCenter.market.update")
-                    : t("extensionCenter.market.reinstall")}
+                  {t("extensionCenter.market.update")}
                 </Button>
-              ) : null}
+              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -174,6 +186,17 @@ export function InstalledPanel({
               >
                 {t("extensionCenter.uninstall")}
               </Button>
+              {!target && repairs.has(item.id) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-busy={preparing}
+                  disabled={busy || preparing || marketLoading}
+                  onClick={() => onUpdate(item.id, item.version)}
+                >
+                  {t("extensionCenter.market.reinstall")}
+                </Button>
+              )}
             </div>
           </div>
         )

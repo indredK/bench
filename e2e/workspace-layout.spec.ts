@@ -3,6 +3,7 @@ import { accountManagerHandlers, gotoWithMockedTauri } from "./mock-tauri"
 
 // These IPC fixtures describe the macOS host even on the Linux CI runner.
 test.use({
+  launchOptions: { executablePath: process.env.BENCH_E2E_CHROMIUM },
   userAgent:
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
 })
@@ -161,4 +162,144 @@ test("native apps compare versions only on request", async ({ page }, testInfo) 
   await expect(page.getByText(/1\.10\.0/)).toBeVisible()
   await expect(page.getByText(/可更新|Update available/).first()).toBeVisible()
   await checkLayout(page, testInfo, "native")
+})
+
+test("plugin actions stay aligned while preparing and reinstall comes last", async ({
+  page,
+}, testInfo) => {
+  const item = {
+    id: "sample.one",
+    displayZh: "Sample",
+    displayEn: "Sample",
+    version: "1.0.0",
+    enabled: true,
+    compatible: true,
+    distribution: "market",
+  }
+  const extension = {
+    ...item,
+    versions: [{ version: item.version, compatible: true, yanked: false }],
+  }
+  await gotoWithMockedTauri(page, "/extension-center", {
+    language: await locale(page),
+    handlers: {
+      ext_list_installed: [item],
+      ext_market_list: { extensions: [extension], revokedHits: [] },
+      ext_market_prepare: { __mockReject: { code: "offline", message: "Offline", afterMs: 1200 } },
+    },
+  })
+  const reinstall = page.getByRole("button", { name: /重新安装|重装|Reinstall/ })
+  await expect(reinstall).toBeVisible()
+  const last = () => reinstall.evaluate((el) => el.parentElement?.lastElementChild === el)
+  expect(await last()).toBe(true)
+  await checkLayout(page, testInfo, "installed")
+  const anchor = page.getByText("Sample", { exact: true })
+  const before = await anchor.boundingBox()
+  await reinstall.click()
+  const status = page.locator("#page-notices [role=status]")
+  await expect(status).toBeVisible()
+  expect(await anchor.boundingBox()).toEqual(before)
+  await expect(status).toHaveCount(0)
+  expect(await anchor.boundingBox()).toEqual(before)
+  await page.locator("header [role=tab]").nth(1).click()
+  await expect(reinstall).toBeVisible()
+  expect(await last()).toBe(true)
+  await checkLayout(page, testInfo, "market")
+})
+
+test("command search is tab-local and unsafe market actions stay disabled", async ({
+  page,
+}, testInfo) => {
+  const card = {
+    id: "example",
+    title: "Sample command",
+    kind: "copy",
+    description: "Demo",
+    command: "hello",
+    createdAt: 1,
+    updatedAt: 1,
+  }
+  await gotoWithMockedTauri(page, "/command-center", {
+    language: await locale(page),
+    handlers: {
+      list_command_cards: [card, { ...card, id: "other", title: "Other command" }],
+      command_market_list: {
+        commands: [
+          {
+            ...card,
+            version: "2.0.0",
+            upgradable: true,
+            installed: true,
+            installedVersion: "1.0.0",
+          },
+        ],
+        localStoreError: "Unreadable",
+      },
+    },
+  })
+  const search = page.locator("[data-slot=page-shell] [role=searchbox]")
+  await expect(search).toBeVisible()
+  await page.keyboard.press("Control+f")
+  await expect(search).toBeFocused()
+  await search.fill("Sample Demo")
+  await expect(page.getByText("Other command")).toHaveCount(0)
+  await expect(page.getByText("Sample command", { exact: true })).toBeVisible()
+  await checkLayout(page, testInfo, "command-search")
+  await page.locator("header [role=tab]").nth(1).click()
+  await expect(search).toHaveValue("")
+  const warning = page.locator("#page-notices")
+  await expect(warning).toContainText("Unreadable")
+  const row = page.getByText("Sample command", { exact: true })
+  await expect(row).toBeVisible()
+  await expect(page.getByRole("button", { name: /^(更新|Update)$/ })).toBeDisabled()
+  const before = await row.boundingBox()
+  await warning.getByRole("button").click()
+  expect(await row.boundingBox()).toEqual(before)
+  await page.locator("header [role=tab]").first().click()
+  await expect(search).toHaveValue("Sample Demo")
+  await search.press("Escape")
+  await expect(page.getByText("Other command")).toBeVisible()
+  const updates = page.getByRole("button", { name: /仅看可更新|Updates only/ })
+  await updates.click()
+  await expect(page.getByText("Other command")).toHaveCount(0)
+  await expect(page.getByText("Sample command", { exact: true })).toBeVisible()
+  await updates.click()
+  await expect(page.getByText("Other command")).toBeVisible()
+})
+
+test("toolbox keeps the header stable through port and environment checks", async ({
+  page,
+}, testInfo) => {
+  await gotoWithMockedTauri(page, "/dev-toolbox", {
+    language: await locale(page),
+    handlers: { detect_env_tools: { __mockReject: { code: "offline", message: "Offline" } } },
+  })
+  const tabs = page.locator("header [role=tab]")
+  await tabs.first().click()
+  await checkLayout(page, testInfo, "ports")
+  const first = await tabs.first().boundingBox()
+  await tabs.nth(1).click()
+  await checkLayout(page, testInfo, "environment")
+  expect(await tabs.first().boundingBox()).toEqual(first)
+  await tabs.nth(2).click()
+  await checkLayout(page, testInfo, "utilities")
+})
+
+test("network probe reports failures outside the workspace", async ({ page }, testInfo) => {
+  await gotoWithMockedTauri(page, "/network-probe", {
+    language: await locale(page),
+    handlers: {
+      check_hosts_overrides: [],
+      list_probe_nodes: [],
+      network_probe_list_capability_packs: [],
+      network_probe_list_speed_sources: [],
+      get_network_probe_defaults: { __mockReject: { code: "offline", message: "Offline" } },
+      get_local_network_summary: { __mockReject: { code: "offline", message: "Offline" } },
+    },
+  })
+  await expect(page.locator("header [role=tab]").first()).toBeVisible()
+  const notice = page.locator("#page-notices")
+  await expect(notice).toBeVisible()
+  expect(await notice.evaluate((el) => getComputedStyle(el).position)).toBe("fixed")
+  await page.screenshot({ path: testInfo.outputPath("network.png"), animations: "disabled" })
 })
