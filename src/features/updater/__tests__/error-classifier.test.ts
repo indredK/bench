@@ -88,6 +88,7 @@ describe("classifyUpdaterError", () => {
   })
 
   it.each([
+    ["UPDATER_ACCESS_FAILED", "accessFailed"],
     ["UPDATER_MANIFEST_INVALID", "releaseInfoUnavailable"],
     ["UPDATER_PLATFORM_MISSING", "releaseInfoUnavailable"],
     ["UPDATER_MANIFEST_NOT_FOUND", "releaseInfoUnavailable"],

@@ -165,11 +165,109 @@ fn append_registry_chunk(body: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> 
     Ok(())
 }
 
-fn is_github_auth_host(url: &Url) -> bool {
-    matches!(
-        url.host_str(),
-        Some("github.com" | "api.github.com" | "raw.githubusercontent.com")
+fn is_org_api(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("api.github.com")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path().starts_with("/repos/kindred-plugin-market/")
+}
+
+fn contents_api(raw: &str) -> Option<String> {
+    let url = Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || url.host_str() != Some("raw.githubusercontent.com")
+        || url.port().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let mut parts = url
+        .path()
+        .strip_prefix("/kindred-plugin-market/")?
+        .splitn(3, '/');
+    let repo = parts.next()?;
+    let branch = parts.next()?;
+    let file = parts.next()?;
+    if repo.is_empty() || branch.is_empty() || file.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "https://api.github.com/repos/kindred-plugin-market/{repo}/contents/{file}?ref={branch}"
+    ))
+}
+
+fn needs_access(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 401 | 403 | 404)
+}
+
+fn access_error(status: reqwest::StatusCode, configured: bool) -> AppError {
+    let (code, message) = match (configured, status.as_u16()) {
+        (false, _) => (
+            "MARKET_AUTH_REQUIRED",
+            "Check the market URL or configure an organization token for private repositories.",
+        ),
+        (_, 401) => (
+            "MARKET_AUTH_INVALID",
+            "Organization token rejected or expired.",
+        ),
+        (_, 403) => (
+            "MARKET_AUTH_DENIED",
+            "Check repository access, organization approval or API rate limit.",
+        ),
+        _ => (
+            "MARKET_AUTH_NOT_FOUND",
+            "Check repository, branch, file and token Contents read access.",
+        ),
+    };
+    AppError::new(code, format!("{message} HTTP {status}"))
+}
+
+async fn authenticated_file(
+    api: &str,
+    token: Option<&str>,
+    timeout: std::time::Duration,
+) -> AppResult<reqwest::Response> {
+    let token = token.ok_or_else(|| access_error(reqwest::StatusCode::NOT_FOUND, false))?;
+    let response = get_market_response_with_auth(
+        api,
+        timeout,
+        Some(token),
+        Some("application/vnd.github.raw+json"),
     )
+    .await?;
+    if needs_access(response.status()) {
+        return Err(access_error(response.status(), true));
+    }
+    Ok(response)
+}
+
+/// Commands and login rules are independent of the plugin page lock. Only the
+/// official command repository may trigger a background Keychain lookup.
+pub(crate) async fn retry_command_file<R: Runtime>(
+    app: &AppHandle<R>,
+    url: &str,
+    public: reqwest::Response,
+    timeout: std::time::Duration,
+) -> AppResult<reqwest::Response> {
+    if !needs_access(public.status())
+        || !url
+            .starts_with("https://raw.githubusercontent.com/kindred-plugin-market/command-market/")
+    {
+        return Ok(public);
+    }
+    let Some(api) = contents_api(url) else {
+        return Ok(public);
+    };
+    if !api
+        .starts_with("https://api.github.com/repos/kindred-plugin-market/command-market/contents/")
+    {
+        return Ok(public);
+    }
+    let token = super::private_vault::read_saved_github_pat(app).await?;
+    authenticated_file(&api, token.as_deref().map(String::as_str), timeout).await
 }
 
 /// 解析 `https://github.com/{owner}/{repo}/releases/download/{tag}/{asset}` 结构。
@@ -235,7 +333,7 @@ async fn get_market_response_with_auth(
         let mut request = client
             .get(current.clone())
             .header(reqwest::header::USER_AGENT, "Bench-Extension-Host");
-        if is_github_auth_host(&current) {
+        if redirect_count == 0 && is_org_api(&current) {
             if let Some(token) = github_token {
                 request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
             }
@@ -273,10 +371,15 @@ async fn download_market_asset_response(
     timeout: std::time::Duration,
     github_token: Option<&str>,
 ) -> AppResult<reqwest::Response> {
-    if let (Some(token), Some((owner, repo, tag, asset_name))) = (
-        github_token,
-        parse_github_release_download_url(download_url),
-    ) {
+    let public = get_market_response_with_auth(download_url, timeout, None, None).await?;
+    if !needs_access(public.status()) {
+        return Ok(public);
+    }
+    if let Some((owner, repo, tag, asset_name)) = parse_github_release_download_url(download_url) {
+        if owner != "kindred-plugin-market" {
+            return Ok(public);
+        }
+        let token = github_token.ok_or_else(|| access_error(public.status(), false))?;
         let api_release_url =
             format!("https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag}");
         let meta_resp = get_market_response_with_auth(
@@ -286,6 +389,9 @@ async fn download_market_asset_response(
             Some("application/vnd.github+json"),
         )
         .await?;
+        if needs_access(meta_resp.status()) {
+            return Err(access_error(meta_resp.status(), true));
+        }
         if meta_resp.status().is_success() {
             let meta: serde_json::Value = meta_resp
                 .json()
@@ -311,7 +417,7 @@ async fn download_market_asset_response(
             }
         }
     }
-    get_market_response_with_auth(download_url, timeout, github_token, None).await
+    Ok(public)
 }
 
 /// 拉取 registry 目录（async 命令；reqwest rustls，自动接入已解锁的私有源与 PAT）。
@@ -325,13 +431,15 @@ async fn fetch_registry<R: Runtime>(
         None => registry::registry_base_url()?,
     };
     let url = registry::registry_index_url(&base);
-    let response = get_market_response_with_auth(
-        &url,
-        std::time::Duration::from_secs(30),
-        github_token.as_deref().map(String::as_str),
-        None,
-    )
-    .await?;
+    let timeout = std::time::Duration::from_secs(30);
+    let mut response = get_market_response_with_auth(&url, timeout, None, None).await?;
+    if needs_access(response.status()) {
+        if let Some(api) = contents_api(&url) {
+            response =
+                authenticated_file(&api, github_token.as_deref().map(String::as_str), timeout)
+                    .await?;
+        }
+    }
     if !response.status().is_success() {
         return Err(AppError::internal(format!(
             "fetch registry {url}: HTTP {}",
@@ -1332,5 +1440,31 @@ mod tests {
         assert_eq!(err.code, "FORBIDDEN_PATH");
         assert!(err.message.contains("does not match requested"));
         fs::remove_dir_all(zip_path.parent().unwrap()).ok();
+    }
+}
+
+#[cfg(test)]
+mod github_access_tests {
+    use super::*;
+    #[test]
+    fn only_official_org_can_receive_credentials() {
+        assert_eq!(contents_api("https://raw.githubusercontent.com/kindred-plugin-market/plugin-market/main/registry.json").as_deref(),Some("https://api.github.com/repos/kindred-plugin-market/plugin-market/contents/registry.json?ref=main"));
+        for url in [
+            "https://raw.githubusercontent.com/other/plugin-market/main/registry.json",
+            "https://example.org/kindred-plugin-market/plugin-market/main/registry.json",
+            "https://raw.githubusercontent.com/kindred-plugin-market/plugin-market/main/file?key=1",
+        ] {
+            assert!(contents_api(url).is_none());
+        }
+        for url in [
+            "https://api.github.com/repos/kindred-plugin-market-test/repo",
+            "https://api.github.com:8888/repos/kindred-plugin-market/repo",
+            "https://github.com/repos/kindred-plugin-market/repo",
+        ] {
+            assert!(!is_org_api(&Url::parse(url).unwrap()));
+        }
+        assert!(is_org_api(&Url::parse("https://api.github.com/repos/kindred-plugin-market/command-market/contents/rules.json").unwrap()));
+        assert!(!needs_access(reqwest::StatusCode::OK));
+        assert!(needs_access(reqwest::StatusCode::NOT_FOUND));
     }
 }

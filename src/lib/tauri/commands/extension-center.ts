@@ -62,6 +62,8 @@ export function configurePrivateVault(params: {
   registryUrl?: string
   token?: string
   clearTokenFlag?: boolean
+  updateToken?: string
+  clearUpdateToken?: boolean
 }): Promise<PrivateVaultStatus> {
   return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultConfigure, params)
 }

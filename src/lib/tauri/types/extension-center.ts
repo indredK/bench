@@ -106,6 +106,7 @@ export interface EmbeddedBounds {
 export interface PrivateVaultStatus {
   unlocked: boolean
   hasToken: boolean
+  hasUpdateToken: boolean
   registryUrl: string | null
   hasCustomPin: boolean
 }

@@ -33,21 +33,20 @@ export function useMarketController() {
   const setCommitting = useExtensionCenterStore((s) => s.setCommitting)
   const setBusy = useExtensionCenterStore((s) => s.setBusy)
   const setItems = useExtensionCenterStore((s) => s.setItems)
-  const fetchingRef = useRef(false)
+  const requestId = useRef(0)
 
   const refreshMarket = useCallback(async () => {
-    if (fetchingRef.current) return
-    fetchingRef.current = true
+    // Saving credentials can supersede an outstanding anonymous request.
+    const id = ++requestId.current
     setMarketLoading(true)
     setMarketError(null)
     try {
       const listing = await listMarketExtensions()
-      setMarketListing(listing)
+      if (requestId.current === id) setMarketListing(listing)
     } catch (rawError) {
-      setMarketError(parseCommandError(rawError))
+      if (requestId.current === id) setMarketError(parseCommandError(rawError))
     } finally {
-      setMarketLoading(false)
-      fetchingRef.current = false
+      if (requestId.current === id) setMarketLoading(false)
     }
   }, [setMarketError, setMarketListing, setMarketLoading])
 

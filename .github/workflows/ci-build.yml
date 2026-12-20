@@ -334,6 +334,11 @@ jobs:
       - name: Build bench-host sidecar for target
         run: node scripts/plugins/build-bench-host.mjs --target ${{ matrix.target }}
 
+      - name: Prepare default plugin PIN verifier
+        env:
+          BENCH_VAULT_PIN: ${{ secrets.BENCH_VAULT_PIN }}
+        run: node scripts/release/vault-pin.mjs
+
       - name: Build Tauri app
         shell: bash
         env:

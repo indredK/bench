@@ -882,7 +882,7 @@ pub async fn overview<R: Runtime>(app: &AppHandle<R>, website: &str) -> LoginRul
     // 远程检查（DIR 调试模式无远程源）。
     let (remote, remote_error) = match &source {
         RulesSource::Dir(_) => (None, None),
-        RulesSource::Url(index_url) => match fetch_index(index_url).await {
+        RulesSource::Url(index_url) => match fetch_index(app, index_url).await {
             Ok((index, _)) => {
                 let local_version = |id: &str| -> &str {
                     match id {
@@ -960,7 +960,7 @@ pub async fn update_login_rules<R: Runtime>(
         }
         RulesSource::Url(url) => url,
     };
-    let (index, base) = fetch_index(&index_url).await?;
+    let (index, base) = fetch_index(app, &index_url).await?;
 
     // 目标条目筛选。
     let host = match scope {
@@ -982,7 +982,7 @@ pub async fn update_login_rules<R: Runtime>(
             }
         };
         if targeted {
-            validated.push(fetch_validated_entry(&base, entry).await?);
+            validated.push(fetch_validated_entry(app, &base, entry).await?);
         }
     }
 
@@ -1030,8 +1030,11 @@ async fn refresh_once<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// 拉取远程索引并校验 schema（返回索引与其 base URL，用于拼接规则文件地址）。
-async fn fetch_index(index_url: &str) -> Result<(LoginRulesIndex, String), String> {
-    let index_bytes = fetch_bytes(index_url).await?;
+async fn fetch_index<R: Runtime>(
+    app: &AppHandle<R>,
+    index_url: &str,
+) -> Result<(LoginRulesIndex, String), String> {
+    let index_bytes = fetch_bytes(app, index_url).await?;
     let index: LoginRulesIndex = serde_json::from_slice(&index_bytes)
         .map_err(|e| format!("rules index JSON invalid: {e}"))?;
     if index.schema_version != RULES_SCHEMA_VERSION {
@@ -1050,7 +1053,8 @@ async fn fetch_index(index_url: &str) -> Result<(LoginRulesIndex, String), Strin
 
 /// 拉取并校验单个规则条目：安全路径 + semver/sha256 + size + 文件 schema fail-closed，
 /// 并交叉校验索引条目与文件内容一致（spec §4.3 第 6 条）。
-async fn fetch_validated_entry(
+async fn fetch_validated_entry<R: Runtime>(
+    app: &AppHandle<R>,
     base: &str,
     entry: &LoginRuleEntry,
 ) -> Result<(LoginRuleEntry, Vec<u8>), String> {
@@ -1072,7 +1076,7 @@ async fn fetch_validated_entry(
             entry.id
         ));
     }
-    let file_bytes = fetch_bytes(&format!("{base}/{file}")).await?;
+    let file_bytes = fetch_bytes(app, &format!("{base}/{file}")).await?;
     if file_bytes.len() as u64 != entry.size {
         return Err(format!("rule `{}` size mismatch", entry.id));
     }
@@ -1121,10 +1125,10 @@ async fn fetch_and_cache<R: Runtime>(
     app: &AppHandle<R>,
     index_url: &str,
 ) -> Result<(Vec<String>, Vec<String>), String> {
-    let (index, base) = fetch_index(index_url).await?;
+    let (index, base) = fetch_index(app, index_url).await?;
     let mut validated: Vec<(LoginRuleEntry, Vec<u8>)> = Vec::new();
     for entry in &index.rules {
-        validated.push(fetch_validated_entry(&base, entry).await?);
+        validated.push(fetch_validated_entry(app, &base, entry).await?);
     }
     write_validated_to_cache(app, validated, index.updated_at.clone()).await
 }
@@ -1157,7 +1161,7 @@ async fn write_validated_to_cache<R: Runtime>(
     write_result
 }
 
-async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
+async fn fetch_bytes<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<Vec<u8>, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(FETCH_TIMEOUT_SECS))
         .build()
@@ -1167,6 +1171,14 @@ async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
         .send()
         .await
         .map_err(|e| format!("fetch {url}: {e}"))?;
+    let response = crate::extension_host::market::retry_command_file(
+        app,
+        url,
+        response,
+        std::time::Duration::from_secs(FETCH_TIMEOUT_SECS),
+    )
+    .await
+    .map_err(|e| e.message)?;
     if !response.status().is_success() {
         return Err(format!("fetch {url}: HTTP {}", response.status()));
     }

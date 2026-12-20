@@ -303,7 +303,7 @@ export default function ExtensionCenterPage() {
         )}
       </PageBody>
 
-      {vault.status && (
+      {vault.status && vaultSettingsOpen && (
         <PrivateVaultSettingsDialog
           open={vaultSettingsOpen}
           status={vault.status}

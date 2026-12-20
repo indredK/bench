@@ -28,7 +28,13 @@ export function usePrivateVaultController() {
       setStatus(next)
     } catch {
       // 保持状态为空时 UI 仍显示锁屏保护
-      setStatus({ unlocked: false, hasToken: false, registryUrl: null, hasCustomPin: false })
+      setStatus({
+        unlocked: false,
+        hasToken: false,
+        hasUpdateToken: false,
+        registryUrl: null,
+        hasCustomPin: false,
+      })
     } finally {
       setLoading(false)
     }
@@ -69,7 +75,13 @@ export function usePrivateVaultController() {
   }, [busy, t])
 
   const configure = useCallback(
-    async (params: { registryUrl?: string; token?: string; clearTokenFlag?: boolean }) => {
+    async (params: {
+      registryUrl?: string
+      token?: string
+      clearTokenFlag?: boolean
+      updateToken?: string
+      clearUpdateToken?: boolean
+    }) => {
       if (busy) return false
       setBusy(true)
       try {

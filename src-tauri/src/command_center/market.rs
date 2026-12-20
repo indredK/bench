@@ -225,7 +225,7 @@ fn validate_registry(doc: &MarketRegistry) -> AppResult<()> {
 }
 
 /// 拉取 registry（bytes）。
-async fn fetch_registry_bytes(source: &MarketSource) -> AppResult<Vec<u8>> {
+async fn fetch_registry_bytes(app: &tauri::AppHandle, source: &MarketSource) -> AppResult<Vec<u8>> {
     match source {
         MarketSource::Dir(dir) => {
             let path = dir.join("registry.json");
@@ -239,6 +239,13 @@ async fn fetch_registry_bytes(source: &MarketSource) -> AppResult<Vec<u8>> {
             let response = client.get(url).send().await.map_err(|e| {
                 AppError::internal(format!("fetch {url}: {}", describe_http_error(&e)))
             })?;
+            let response = crate::extension_host::market::retry_command_file(
+                app,
+                url,
+                response,
+                std::time::Duration::from_secs(30),
+            )
+            .await?;
             if !response.status().is_success() {
                 return Err(AppError::internal(format!(
                     "fetch {url}: HTTP {}",
@@ -254,7 +261,11 @@ async fn fetch_registry_bytes(source: &MarketSource) -> AppResult<Vec<u8>> {
 }
 
 /// 拉取命令文件（bytes）。
-async fn fetch_command_bytes(source: &MarketSource, file: &str) -> AppResult<Vec<u8>> {
+async fn fetch_command_bytes(
+    app: &tauri::AppHandle,
+    source: &MarketSource,
+    file: &str,
+) -> AppResult<Vec<u8>> {
     match source {
         MarketSource::Dir(dir) => {
             let path = dir.join(file);
@@ -275,6 +286,13 @@ async fn fetch_command_bytes(source: &MarketSource, file: &str) -> AppResult<Vec
             let response = client.get(&file_url).send().await.map_err(|e| {
                 AppError::internal(format!("fetch {file_url}: {}", describe_http_error(&e)))
             })?;
+            let response = crate::extension_host::market::retry_command_file(
+                app,
+                &file_url,
+                response,
+                std::time::Duration::from_secs(60),
+            )
+            .await?;
             if !response.status().is_success() {
                 return Err(AppError::internal(format!(
                     "fetch {file_url}: HTTP {}",
@@ -315,7 +333,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// 浏览命令市场：拉 registry + 与本地卡片库比对安装状态。
 #[tauri::command]
-pub async fn command_market_list() -> AppResult<CommandMarketListing> {
+pub async fn command_market_list(app: tauri::AppHandle) -> AppResult<CommandMarketListing> {
     let Some(source) = market_source()? else {
         return Ok(CommandMarketListing {
             source: None,
@@ -325,7 +343,7 @@ pub async fn command_market_list() -> AppResult<CommandMarketListing> {
         });
     };
 
-    let bytes = fetch_registry_bytes(&source).await?;
+    let bytes = fetch_registry_bytes(&app, &source).await?;
     let doc: MarketRegistry = serde_json::from_slice(&bytes)
         .map_err(|e| AppError::invalid_input(format!("market registry JSON invalid: {e}")))?;
     validate_registry(&doc)?;
@@ -381,7 +399,7 @@ pub async fn command_market_list() -> AppResult<CommandMarketListing> {
 
 /// 安装命令（spec：sha256 校验 → 解析绑定 → 版本单调 → 落位）。
 #[tauri::command]
-pub async fn command_market_install(command_id: String) -> AppResult<()> {
+pub async fn command_market_install(app: tauri::AppHandle, command_id: String) -> AppResult<()> {
     if !super::types::is_valid_command_id(&command_id) {
         return Err(AppError::invalid_input(format!(
             "invalid command id `{command_id}`"
@@ -393,7 +411,7 @@ pub async fn command_market_install(command_id: String) -> AppResult<()> {
         ));
     };
 
-    let bytes = fetch_registry_bytes(&source).await?;
+    let bytes = fetch_registry_bytes(&app, &source).await?;
     let doc: MarketRegistry = serde_json::from_slice(&bytes)
         .map_err(|e| AppError::invalid_input(format!("market registry JSON invalid: {e}")))?;
     validate_registry(&doc)?;
@@ -404,7 +422,7 @@ pub async fn command_market_install(command_id: String) -> AppResult<()> {
         .ok_or_else(|| AppError::not_found(format!("command `{command_id}` not found in market")))?
         .clone();
 
-    let file_bytes = fetch_command_bytes(&source, &entry.file).await?;
+    let file_bytes = fetch_command_bytes(&app, &source, &entry.file).await?;
     if file_bytes.len() as u64 != entry.size {
         return Err(AppError::invalid_input(format!(
             "command file size mismatch (registry {}, got {})",

@@ -6,6 +6,17 @@
 
 Bench 基于 Tauri v2、React 和 Rust。版本号由 release-please 自动维护，以 [GitHub Releases](https://github.com/indredK/bench/releases) 与 `package.json` 为准；当前按 [v1.x 产品路线](./docs/roadmap/DIRECTION.md) 推进日常可用性，已经实现但尚未完成目标平台真机验收的能力会明确标记为待验证，不以“可以编译”代替跨平台支持。产品定位与功能闭环的完整分析见[功能定位与功能闭环](./docs/explanation/functional-positioning.md)。
 
+## 插件市场与更新授权
+
+在「插件中心 → 私有源设置」中，市场基址留空即可使用官方主分支。自定义基址填写目录，不含 `registry.json`。如果以前填了已停用的 `private/media-plugins` 示例，请清空后保存。公开索引与公开安装包可匿名获取。私有资源仍须有仓库访问权，按需配置两枚 Fine-grained PAT，均只需相应仓库的 Contents 读取权限。
+
+- **组织令牌** 对应 `kindred-plugin-market` 下的 `plugin-market`、`command-market` 和需要下载的插件所在仓库。如果选择备用市场，另选 `plugin-market-private`。命令和登录规则可在插件页锁定时使用组织令牌。
+- **主程序令牌** 对应 `indredK/bench`。旧版保存的令牌保留在组织栏。若它原本用于个人仓库，请在主程序栏重新设置，并替换组织栏的令牌。
+
+令牌只保存在本机系统钥匙串中。「已保存」仅表示存在凭据。若索引可见但单个包无法下载，请核对该包所在仓库的授权及组织审批状态。
+
+发布者在 GitHub 仓库 Settings → Secrets and variables → Actions → Secrets 中修改 `BENCH_VAULT_PIN`（4 至 32 位数字）。签名构建仅传入加盐校验值。安装新版本后，未自行改密的设备使用新默认 PIN，本地自定义 PIN 保持有效。已安装的旧版不会实时同步。PIN 只用于本地界面锁，短 PIN 保护有限，建议使用较长随机数字。开发构建未提供校验值时沿用原默认值。
+
 ## 核心能力 / Core Workflows
 
 ### 1. 应用启动与管理（插件）/ App Launch & Management (Extension)

@@ -1039,7 +1039,13 @@ export const TAURI_COMMAND_CONTRACTS = {
     "ext_private_vault_lock",
   ),
   ext_private_vault_configure: defineTauriCommand<
-    { registryUrl?: string; token?: string; clearTokenFlag?: boolean },
+    {
+      registryUrl?: string
+      token?: string
+      clearTokenFlag?: boolean
+      updateToken?: string
+      clearUpdateToken?: boolean
+    },
     PrivateVaultStatus
   >()("ext_private_vault_configure"),
   ext_private_vault_change_pin: defineTauriCommand<
@@ -1883,7 +1889,13 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_private_vault_status: [],
   ext_private_vault_unlock: ["pin"],
   ext_private_vault_lock: [],
-  ext_private_vault_configure: ["registryUrl", "token", "clearTokenFlag"],
+  ext_private_vault_configure: [
+    "registryUrl",
+    "token",
+    "clearTokenFlag",
+    "updateToken",
+    "clearUpdateToken",
+  ],
   ext_private_vault_change_pin: ["currentPin", "newPin"],
   ext_market_list: [],
   ext_market_prepare: ["extensionId", "version"],

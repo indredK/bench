@@ -225,6 +225,11 @@ function getErrorCopy(t: (key: string) => string, errorInfo: UpdaterErrorInfo | 
         title: t("updater.desktopOnlyTitle"),
         description: t("updater.desktopOnlyDescription"),
       }
+    case "accessFailed":
+      return {
+        title: t("updater.releaseInfoUnavailableTitle"),
+        description: t("updater.accessFailedDescription"),
+      }
     case "releaseInfoUnavailable":
       return {
         title: t("updater.releaseInfoUnavailableTitle"),

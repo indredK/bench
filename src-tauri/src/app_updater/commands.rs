@@ -12,15 +12,12 @@ use crate::error::{AppError, AppResult};
 
 /// 下载进度事件的最小间隔。
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(80);
-const GITHUB_RELEASES_API_URL: &str =
-    "https://api.github.com/repos/indredK/bench/releases?per_page=5";
+const GITHUB_RELEASES_API_URL: &str = "https://api.github.com/repos/indredK/bench/releases/latest";
 const GITHUB_API_VERSION: &str = "2022-11-28";
 const UPDATER_USER_AGENT: &str = "Bench-Updater";
 
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
-    draft: bool,
-    prerelease: bool,
     #[serde(default)]
     assets: Vec<GitHubReleaseAsset>,
 }
@@ -87,14 +84,14 @@ fn rewrite_manifest_asset_urls(
 
     for (platform, entry) in platforms.iter_mut() {
         let Some(entry_obj) = entry.as_object_mut() else {
-            continue;
+            return Err("invalid release manifest platform".into());
         };
         let Some(raw_url) = entry_obj
             .get("url")
             .and_then(|value| value.as_str())
             .map(str::to_owned)
         else {
-            continue;
+            return Err("invalid release manifest platform".into());
         };
         let parsed = url::Url::parse(&raw_url)
             .map_err(|error| format!("invalid release asset url for {platform}: {error}"))?;
@@ -105,12 +102,16 @@ fn rewrite_manifest_asset_urls(
             .filter(|name| !name.is_empty())
             .ok_or_else(|| format!("release asset url missing file name for {platform}"))?;
 
-        if let Some(api_url) = asset_map.get(file_name.as_str()) {
-            entry_obj.insert(
-                "url".to_string(),
-                serde_json::Value::String((*api_url).to_string()),
-            );
+        let api_url = asset_map
+            .get(file_name.as_str())
+            .ok_or("manifest asset not found")?;
+        if !api_url.starts_with("https://api.github.com/repos/indredK/bench/releases/assets/") {
+            return Err("invalid manifest asset origin".into());
         }
+        entry_obj.insert(
+            "url".to_string(),
+            serde_json::Value::String((*api_url).to_string()),
+        );
     }
 
     Ok(())
@@ -137,19 +138,10 @@ async fn fetch_private_github_manifest(token: &str) -> Result<serde_json::Value,
         return Err(format!("HTTP status {}", status.as_u16()));
     }
 
-    let releases: Vec<GitHubRelease> = releases_resp
+    let release: GitHubRelease = releases_resp
         .json()
         .await
         .map_err(|error| format!("release metadata deserialize failed: {error}"))?;
-
-    let release = releases
-        .into_iter()
-        .find(|item| {
-            !item.draft
-                && !item.prerelease
-                && item.assets.iter().any(|asset| asset.name == "latest.json")
-        })
-        .ok_or_else(|| "release manifest not found (404)".to_string())?;
 
     let latest_asset = release
         .assets
@@ -184,15 +176,24 @@ async fn check_update_with_optional_pat<R: Runtime>(
     app: &AppHandle<R>,
     operation: UpdaterOperation,
 ) -> AppResult<Option<Update>> {
-    let saved_pat = crate::extension_host::private_vault::read_saved_github_pat(app)
+    let saved_pat = crate::extension_host::private_vault::read_update_pat(app)
         .await
         .ok()
         .flatten();
 
     if let Some(token) = saved_pat {
-        let manifest = fetch_private_github_manifest(token.as_str())
-            .await
-            .map_err(|error| updater_error(operation, error))?;
+        let manifest = match fetch_private_github_manifest(token.as_str()).await {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                // A stale PAT must not disable public releases.
+                return app
+                    .updater()
+                    .map_err(|e| updater_error(operation, e))?
+                    .check()
+                    .await
+                    .map_err(|_| updater_error(operation, error));
+            }
+        };
         let updater: Updater = app
             .updater_builder()
             .header("Authorization", format!("Bearer {}", token.as_str()))
@@ -226,7 +227,9 @@ enum UpdaterOperation {
 fn updater_error(operation: UpdaterOperation, error: impl std::fmt::Display) -> AppError {
     let raw = error.to_string();
     let message = raw.to_ascii_lowercase();
-    let code = if message.contains("429")
+    let code = if matches!(message.as_str(), "http status 401" | "http status 403") {
+        "UPDATER_ACCESS_FAILED"
+    } else if message.contains("429")
         || message.contains("rate limit")
         || message.contains("too many requests")
     {
@@ -588,6 +591,16 @@ mod tests {
         );
         assert!(!error.message.contains("secret"));
         assert!(!error.message.contains("https://"));
+    }
+
+    #[test]
+    fn private_updates_fail_closed_for_unmatched_assets() {
+        let mut manifest = serde_json::json!({"platforms":{"darwin-aarch64":{"url":"https://example.org/other.tar.gz"}}});
+        assert!(rewrite_manifest_asset_urls(&mut manifest, &[]).is_err());
+        assert_eq!(
+            updater_error(UpdaterOperation::Check, "HTTP status 401").code,
+            "UPDATER_ACCESS_FAILED"
+        );
     }
 
     #[test]

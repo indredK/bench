@@ -17,7 +17,7 @@ import type {
   MarketListing,
   RevokedHit,
 } from "@/lib/tauri/types/extension-center"
-import type { AppErrorShape } from "@/lib/tauri/errors"
+import { translateError, type AppErrorShape } from "@/lib/tauri/errors"
 
 import { selectMetadata, useResolvedLocale } from "../lib/metadata"
 import { latestInstallable, marketAction } from "../lib/versions"
@@ -71,7 +71,7 @@ export function MarketPanel({
       <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
         <p>{t("extensionCenter.market.loadFailed")}</p>
         <p className="mt-1 font-mono text-xs break-all opacity-80">
-          [{error.code}] {error.message}
+          [{error.code}] {translateError(t, error)}
         </p>
         <Button variant="outline" size="sm" className="mt-2" onClick={onRefresh}>
           {t("extensionCenter.retry")}
@@ -90,7 +90,7 @@ export function MarketPanel({
           <p className="text-xs text-red-700">
             {t("extensionCenter.market.refreshFailed")}：
             <span className="font-mono">
-              [{error.code}] {error.message}
+              [{error.code}] {translateError(t, error)}
             </span>
           </p>
         </FloatingNotice>

@@ -7,6 +7,7 @@ export type UpdaterOperation = "check" | "install" | "restart"
 
 export type UpdaterErrorKind =
   | "desktopOnly"
+  | "accessFailed"
   | "releaseInfoUnavailable"
   | "serviceBusy"
   | "networkUnavailable"
@@ -130,6 +131,9 @@ export function classifyUpdaterError(
     return { kind: "rateLimited", operation, message, retryAction: "check" }
   }
 
+  if (errorCode === "UPDATER_ACCESS_FAILED") {
+    return { kind: "accessFailed", operation, message, retryAction: "check" }
+  }
   if (
     errorCode === "UPDATER_MANIFEST_NOT_FOUND" ||
     errorCode === "UPDATER_MANIFEST_INVALID" ||

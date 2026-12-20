@@ -3,7 +3,7 @@
 //! 安全边界：
 //! - 真正的私有仓库访问控制依赖用户本机存入系统 Keychain 的 GitHub Fine-grained PAT，
 //!   公开安装包绝不内置任何 Token 或私有索引地址；
-//! - 本地 PIN 锁（默认 `1111`，加盐 SHA-256 哈希落盘）用于锁定本机私有插件中心入口，
+//! - 本地 PIN 锁（正式版由 Actions 配置，加盐 SHA-256 哈希落盘）用于锁定本机私有插件中心入口，
 //!   防止未解锁时加载私有源或展示私有插件；
 //! - 所有命令仅允许主窗口调用，不加入 `EXTENSION_ALLOWED_COMMANDS`。
 
@@ -65,6 +65,7 @@ fn runtime_state() -> &'static RwLock<VaultRuntimeState> {
 pub struct PrivateVaultStatus {
     pub unlocked: bool,
     pub has_token: bool,
+    pub has_update_token: bool,
     pub registry_url: Option<String>,
     pub has_custom_pin: bool,
 }
@@ -141,11 +142,29 @@ fn save_config<R: Runtime>(app: &AppHandle<R>, cfg: &PrivateVaultConfig) -> AppR
 }
 
 fn verify_pin(cfg: &PrivateVaultConfig, pin: &str) -> AppResult<bool> {
+    verify_with_default(cfg, pin, option_env!("BENCH_PIN_VERIFIER"))
+}
+
+fn verify_with_default(
+    cfg: &PrivateVaultConfig,
+    pin: &str,
+    verifier: Option<&str>,
+) -> AppResult<bool> {
+    // Existing default installations follow the signed build. Local overrides always win.
+    let (encoded, expected) = if cfg.has_custom_pin {
+        (cfg.pin_salt_b64.as_str(), cfg.pin_hash_hex.as_str())
+    } else if let Some(value) = verifier {
+        value
+            .split_once(':')
+            .ok_or_else(|| AppError::internal("Invalid build PIN verifier"))?
+    } else {
+        return Ok(constant_time_eq(pin, DEFAULT_PIN));
+    };
     let salt = BASE64
-        .decode(&cfg.pin_salt_b64)
+        .decode(encoded)
         .map_err(|_| AppError::internal("corrupted private vault salt"))?;
     let candidate = hash_pin(&salt, pin);
-    Ok(constant_time_eq(&candidate, &cfg.pin_hash_hex))
+    Ok(constant_time_eq(&candidate, expected))
 }
 
 fn pat_entry(app_identifier: &str) -> AppResult<keyring::Entry> {
@@ -233,16 +252,29 @@ pub async fn resolve_active_market_credentials<R: Runtime>(
         return Ok((None, None));
     }
     let cfg = load_or_init_config(app)?;
-    let token = read_saved_github_pat(app).await?;
+    let token = read_saved_github_pat(app).await.unwrap_or_default();
     Ok((cfg.registry_url, token))
 }
 
-/// 读取系统钥匙串中已保存的 GitHub PAT（供应用内私有仓库更新器复用，永不向前端暴露明文）。
+/// 读取系统钥匙串中已保存的 GitHub PAT（组织市场专用）。
 pub async fn read_saved_github_pat<R: Runtime>(
     app: &AppHandle<R>,
 ) -> AppResult<Option<Zeroizing<String>>> {
     let app_id = app.config().identifier.clone();
     tokio::task::spawn_blocking(move || read_pat_blocking(&app_id))
+        .await
+        .map_err(|_| AppError::task_failed("Secure token storage task failed."))?
+}
+
+fn update_service<R: Runtime>(app: &AppHandle<R>) -> String {
+    format!("{}.app-updates", app.config().identifier)
+}
+
+pub async fn read_update_pat<R: Runtime>(
+    app: &AppHandle<R>,
+) -> AppResult<Option<Zeroizing<String>>> {
+    let id = update_service(app);
+    tokio::task::spawn_blocking(move || read_pat_blocking(&id))
         .await
         .map_err(|_| AppError::task_failed("Secure token storage task failed."))?
 }
@@ -258,6 +290,7 @@ async fn build_status<R: Runtime>(
     Ok(PrivateVaultStatus {
         unlocked,
         has_token,
+        has_update_token: has_saved_token(update_service(app)).await.unwrap_or(false),
         registry_url: if unlocked {
             cfg.registry_url.clone()
         } else {
@@ -274,7 +307,7 @@ pub async fn ext_private_vault_status(app: AppHandle) -> AppResult<PrivateVaultS
     build_status(&app, &cfg).await
 }
 
-/// 使用 PIN 解锁私有插件中心（默认 `1111`）。
+/// 使用 PIN 解锁私有插件中心（正式版由 Actions 配置）。
 #[tauri::command]
 pub async fn ext_private_vault_unlock(
     app: AppHandle,
@@ -338,6 +371,8 @@ pub async fn ext_private_vault_configure(
     registry_url: Option<String>,
     token: Option<String>,
     clear_token_flag: Option<bool>,
+    update_token: Option<String>,
+    clear_update_token: Option<bool>,
 ) -> AppResult<PrivateVaultStatus> {
     if !is_unlocked() {
         return Err(AppError::new(
@@ -368,6 +403,11 @@ pub async fn ext_private_vault_configure(
         }
     }
 
+    if clear_update_token.unwrap_or(false) {
+        clear_token(update_service(&app)).await?;
+    } else if let Some(value) = update_token.filter(|v| !v.trim().is_empty()) {
+        save_token(update_service(&app), value).await?;
+    }
     build_status(&app, &cfg).await
 }
 
@@ -411,10 +451,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rotation_respects_local_override() {
+        let mut cfg = generate_default_config();
+        let verifier = format!("{}:{}", BASE64.encode([1; 16]), hash_pin(&[1; 16], "4321"));
+        assert!(verify_with_default(&cfg, "4321", Some(&verifier)).unwrap());
+        assert!(!verify_with_default(&cfg, "1111", Some(&verifier)).unwrap());
+        cfg.has_custom_pin = true;
+        assert!(verify_with_default(&cfg, "1111", Some(&verifier)).unwrap());
+        assert!(!verify_with_default(&cfg, "4321", Some(&verifier)).unwrap());
+    }
+
+    #[test]
     fn default_pin_1111_verifies_and_rejects_wrong_pin() {
         let cfg = generate_default_config();
-        assert!(verify_pin(&cfg, "1111").unwrap());
-        assert!(!verify_pin(&cfg, "0000").unwrap());
-        assert!(!verify_pin(&cfg, "1112").unwrap());
+        assert!(verify_with_default(&cfg, "1111", None).unwrap());
+        assert!(!verify_with_default(&cfg, "0000", None).unwrap());
+        assert!(!verify_with_default(&cfg, "1112", None).unwrap());
     }
 }

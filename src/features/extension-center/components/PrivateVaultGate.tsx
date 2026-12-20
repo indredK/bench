@@ -72,6 +72,8 @@ interface PrivateVaultSettingsDialogProps {
     registryUrl?: string
     token?: string
     clearTokenFlag?: boolean
+    updateToken?: string
+    clearUpdateToken?: boolean
   }) => Promise<boolean>
   onChangePin: (currentPin: string, newPin: string) => Promise<boolean>
 }
@@ -86,6 +88,7 @@ export function PrivateVaultSettingsDialog({
 }: PrivateVaultSettingsDialogProps) {
   const { t } = useTranslation()
   const [registryUrl, setRegistryUrl] = useState(status.registryUrl ?? "")
+  const [updateToken, setUpdateToken] = useState("")
   const [token, setToken] = useState("")
   const [currentPin, setCurrentPin] = useState("")
   const [newPin, setNewPin] = useState("")
@@ -93,16 +96,14 @@ export function PrivateVaultSettingsDialog({
   const handleSave = async () => {
     const ok = await onSaveConfig({
       registryUrl,
+      updateToken: updateToken.trim() || undefined,
       token: token.trim() ? token : undefined,
     })
     if (ok) {
+      setUpdateToken("")
       setToken("")
       onOpenChange(false)
     }
-  }
-
-  const handleClearToken = async () => {
-    await onSaveConfig({ clearTokenFlag: true })
   }
 
   const handlePinChange = async () => {
@@ -116,7 +117,7 @@ export function PrivateVaultSettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <KeyRound size={16} />
@@ -138,44 +139,66 @@ export function PrivateVaultSettingsDialog({
             />
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-medium">{t("extensionCenter.vault.tokenLabel")}</label>
-              <span className="text-muted-foreground flex items-center gap-1 text-xs">
-                {status.hasToken ? (
-                  <>
+          {[
+            {
+              id: "market",
+              label: t("extensionCenter.vault.tokenLabel"),
+              saved: status.hasToken,
+              value: token,
+              set: setToken,
+              clear: { clearTokenFlag: true },
+            },
+            {
+              id: "app",
+              label: t("extensionCenter.vault.updateTokenLabel"),
+              saved: status.hasUpdateToken,
+              value: updateToken,
+              set: setUpdateToken,
+              clear: { clearUpdateToken: true },
+            },
+          ].map((field) => (
+            <div key={field.id} className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <label htmlFor={field.id + "-token"} className="text-xs font-medium">
+                  {field.label}
+                </label>
+                <span className="text-muted-foreground flex items-center gap-1 text-xs">
+                  {field.saved ? (
                     <ShieldCheck size={12} className="text-emerald-500" />
-                    {t("extensionCenter.vault.tokenSaved")}
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert size={12} className="text-amber-500" />
-                    {t("extensionCenter.vault.tokenMissing")}
-                  </>
-                )}
-              </span>
-            </div>
-            <div className="flex gap-2">
-              <Input
-                type="password"
-                value={token}
-                onChange={(event) => setToken(event.target.value)}
-                placeholder={t("extensionCenter.vault.tokenPlaceholder")}
-                disabled={busy}
-              />
-              {status.hasToken && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
+                  ) : (
+                    <ShieldAlert size={12} />
+                  )}
+                  {field.saved
+                    ? t("extensionCenter.vault.tokenSaved")
+                    : t("extensionCenter.vault.tokenMissing")}
+                </span>
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  id={field.id + "-token"}
+                  type="password"
+                  autoComplete="new-password"
+                  value={field.value}
+                  onChange={(e) => field.set(e.target.value)}
+                  placeholder={t("extensionCenter.vault.tokenPlaceholder")}
                   disabled={busy}
-                  onClick={() => void handleClearToken()}
-                >
-                  {t("extensionCenter.vault.clearToken")}
-                </Button>
-              )}
+                />
+                {field.saved && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={async () => {
+                      if (await onSaveConfig(field.clear)) field.set("")
+                    }}
+                  >
+                    {t("extensionCenter.vault.clearToken")}
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
+          ))}
 
           <div className="border-border space-y-2 border-t pt-3">
             <div className="text-xs font-medium">{t("extensionCenter.vault.pinSectionTitle")}</div>
