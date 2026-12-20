@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.46.0](https://github.com/indredK/bench/compare/v1.45.0...v1.46.0) (2026-12-20)
+
+
+### Features
+
+* **updater:** support private GitHub repo updates via keychain PAT and fix publish gate ([0e0f613](https://github.com/indredK/bench/commit/0e0f61359635adf69886d025c4abded883815b19))
+
 ## [1.45.0](https://github.com/indredK/bench/compare/v1.44.0...v1.45.0) (2026-12-20)
 
 
