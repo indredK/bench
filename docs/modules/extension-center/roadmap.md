@@ -350,3 +350,9 @@ pnpm run test:critical       # ✓ 145 passed
 - **DCA-03**（未启动）：硬化与发布准备。
 
 边界：不读 Cookie、不拦截 API、不自动翻页、不自动下载视频；插件 zip 不含模型或可执行文件；D-017 能力包机制未实现，不得预设。
+
+## 四端容器与独立仓库（D-046）
+
+- [x] macOS 独立测试包发现、部署、打开 video-download、local-transcription 和既有 photo-triage。在线下载与真机回归另验。
+- [ ] 市场独立仓发现、签名发布与目录同步的远端验收。
+- [ ] Windows、Android、iOS、macOS 安装与真机回归，按能力区分可用、受限与缺失。

@@ -1,0 +1,29 @@
+[
+  {
+    "id": "local-transcription",
+    "display": {
+      "zh": "本地转写",
+      "en": "Local Transcription"
+    },
+    "version": "0.1.0",
+    "capability": "media.transcribe"
+  },
+  {
+    "id": "photo-triage",
+    "display": {
+      "zh": "照片筛选",
+      "en": "Photo Triage"
+    },
+    "version": "0.1.3",
+    "capability": "photos.review"
+  },
+  {
+    "id": "video-download",
+    "display": {
+      "zh": "视频下载",
+      "en": "Video Download"
+    },
+    "version": "0.1.0",
+    "capability": "media.download"
+  }
+]

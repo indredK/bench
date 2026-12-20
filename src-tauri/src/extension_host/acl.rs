@@ -31,6 +31,9 @@ pub const EXTENSION_ALLOWED_COMMANDS: &[&str] = &[
     "ext_data_dir",
     // 能力面自助发现（返回本注册表快照，spec §9.4）
     "ext_capabilities",
+    "media_download",
+    "media_transcribe",
+    "media_cancel",
     // photo-triage 能力面（15 条，IPC 命令名不变，D-024）
     "photo_triage_scan",
     "photo_triage_scan_status",

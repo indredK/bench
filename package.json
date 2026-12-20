@@ -56,6 +56,7 @@
     "verify": "pnpm run format:check && pnpm run lint:fe && pnpm run check:be-cfg && pnpm run test:fe && pnpm run format:be && pnpm run clippy:be && pnpm run test:be && pnpm run build:fe && pnpm run build:debug",
     "ci": "pnpm install --frozen-lockfile && pnpm run verify",
     "upgrade:safe": "node scripts/maintenance/safe-upgrade.mjs",
+    "extensions:local": "node scripts/plugins/local-catalog.mjs",
     "extensions:sync": "node scripts/plugins/sync-extensions.mjs",
     "extensions:build": "node scripts/plugins/build-extensions.mjs",
     "extensions:stage": "node scripts/plugins/stage-bundled-extensions.mjs",

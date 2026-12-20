@@ -785,6 +785,13 @@ export const TAURI_COMMAND_CONTRACTS = {
   get_cleanup_records: defineTauriCommand<undefined, CleanupRecord[]>()("get_cleanup_records"),
   add_cleanup_record: defineTauriCommand<{ record: CleanupRecord }, void>()("add_cleanup_record"),
   // photo triage
+  media_download: defineTauriCommand<{ links: string[]; quality: "best" | "compact" }, string[]>()(
+    "media_download",
+  ),
+  media_transcribe: defineTauriCommand<{ language: "zh" | "en" | "auto" }, string>()(
+    "media_transcribe",
+  ),
+  media_cancel: defineTauriCommand<undefined, void>()("media_cancel"),
   photo_triage_scan: defineTauriCommand<{ src: string }, ScanStartResult>()("photo_triage_scan"),
   photo_triage_scan_status: defineTauriCommand<undefined, ScanStatus>()("photo_triage_scan_status"),
   photo_triage_list_recent: defineTauriCommand<undefined, RecentAlbum[]>()(
@@ -1372,6 +1379,11 @@ export const TAURI_COMMANDS = {
     getCleanupRecords: commandName("get_cleanup_records"),
     addCleanupRecord: commandName("add_cleanup_record"),
   },
+  media: {
+    download: commandName("media_download"),
+    transcribe: commandName("media_transcribe"),
+    cancel: commandName("media_cancel"),
+  },
   photoTriage: {
     scan: commandName("photo_triage_scan"),
     scanStatus: commandName("photo_triage_scan_status"),
@@ -1710,6 +1722,9 @@ export const TAURI_COMMAND_ARG_KEYS = {
   get_cleanup_records: [],
   add_cleanup_record: ["record"],
   // photo triage
+  media_download: ["links", "quality"],
+  media_transcribe: ["language"],
+  media_cancel: [],
   photo_triage_scan: ["src"],
   photo_triage_scan_status: [],
   photo_triage_list_recent: [],

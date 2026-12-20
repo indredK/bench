@@ -17,6 +17,7 @@ mod extension_host;
 mod file_ops;
 #[cfg(target_os = "macos")]
 mod macos_webview;
+mod media;
 mod menu;
 mod net_probe;
 mod persistence;

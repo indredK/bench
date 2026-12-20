@@ -257,6 +257,9 @@ macro_rules! app_invoke_handler {
             $crate::browser_ext::commands::mcp_install_clients,
             $crate::clean_space::commands::add_cleanup_record,
             // photo triage
+            $crate::media::media_download,
+            $crate::media::media_transcribe,
+            $crate::media::media_cancel,
             $crate::photo_triage::commands::photo_triage_scan,
             $crate::photo_triage::commands::photo_triage_scan_status,
             $crate::photo_triage::commands::photo_triage_list_recent,

@@ -16,5 +16,35 @@ fn main() {
         panic!("failed to create {}: {err}", dir.display());
     }
 
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=media-macos");
+        let target = std::env::var("TARGET").expect("cargo target");
+        let arch = if target.starts_with("aarch64") {
+            "arm64"
+        } else {
+            "x86_64"
+        };
+        let out = format!("binaries/bench-media-{target}");
+        let mut sources: Vec<_> = fs::read_dir("media-macos")
+            .expect("media sources")
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "swift"))
+            .collect();
+        sources.sort();
+        fs::create_dir_all("binaries").expect("sidecars");
+        let status = std::process::Command::new("xcrun")
+            .args([
+                "swiftc",
+                "-parse-as-library",
+                "-target",
+                &format!("{arch}-apple-macosx13.0"),
+            ])
+            .args(sources)
+            .args(["-o", &out])
+            .status()
+            .expect("Swift compiler");
+        assert!(status.success(), "media helper build failed");
+    }
     tauri_build::build()
 }

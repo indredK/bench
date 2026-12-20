@@ -387,3 +387,11 @@ pnpm run extensions:pack <id>     # P4.5 交付
 - ~~创建组织与两个仓库~~（已完成：`kindred-plugin-market` org + `plugin-market`、`command-market` 均已上线）；
 - ~~CI 拉取私有 Bench~~（Bench 已 public：宿主 checkout 匿名进行，`BENCH_REPO_TOKEN` 已从全部工作流移除，P12）；
 - **SSH**：本机 22 端口被网络拦截，已在 `~/.ssh/config` 配 GitHub over 443（保留勿删）。
+
+### 独立媒体插件
+
+桌面能力 media_download 仅接受允许的视频来源与画质档位。media_transcribe 通过系统选择器读本地音视频。任务由宿主执行，media_cancel 仅能停止发起窗口的任务。插件没有通用命令行、任意读取或任意覆盖文件的权限。权限与安装仍由 manifest v2 和现有 ACL 网关校验。参见 D-046。
+
+本地开发时，在同一上级目录放置 plugin-market 与 bench-plugin-<id>。各插件构建到 extensions/<id>/assets 后，从 Bench 根目录运行 `pnpm run extensions:local <plugin-market 绝对路径>`。该命令更新桌面资源暂存目录及手机离线目录，只接收可信源码。macOS 测试包使用独立标识 com.bench.localplugins。通过插件中心的已安装列表验证。正式发行切勿把这些开发资源当成签名市场包。
+
+桌面使用系统文件选择器，依赖 FFmpeg、yt-dlp、whisper-cli 和本地模型。macOS 查找随包工具与 Homebrew 默认目录，视频号和抖音另有 Swift 助手。Windows 查找应用目录及 Program Files 下 Bench/tools，暂不支持视频号。新命令须先升级宿主并同步插件最低版本，不能仅凭插件界面版本认定旧宿主可用。移动端详见 [手机容器](../../mobile/README.md)。
