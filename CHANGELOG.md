@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.47.0](https://github.com/indredK/bench/compare/v1.46.0...v1.47.0) (2026-12-20)
+
+
+### Features
+
+* **market:** support public and private sources with separate update credentials and release PIN ([8d5893e](https://github.com/indredK/bench/commit/8d5893ef31aa916ccbe4086994732c00cb40aa06))
+
+
+### Bug Fixes
+
+* **release:** decode Ed header in minisign pubkey verifier ([57e2c76](https://github.com/indredK/bench/commit/57e2c768a78eb00d2732352b92090c681135acde))
+
 ## [1.46.0](https://github.com/indredK/bench/compare/v1.45.0...v1.46.0) (2026-12-20)
 
 
