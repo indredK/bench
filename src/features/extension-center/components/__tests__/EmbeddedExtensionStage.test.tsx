@@ -1,0 +1,67 @@
+import { render, waitFor } from "@testing-library/react"
+import { beforeEach, expect, it, vi } from "vitest"
+
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import {
+  hideAllEmbeddedExtensions,
+  openEmbeddedExtension,
+} from "@/lib/tauri/commands/extension-center"
+import { EmbeddedExtensionStage } from "../EmbeddedExtensionStage"
+
+vi.mock("@/lib/tauri/commands/extension-center", () => ({
+  hideAllEmbeddedExtensions: vi.fn(),
+  openEmbeddedExtension: vi.fn(),
+  setEmbeddedExtensionBounds: vi.fn(),
+}))
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
+}))
+
+function fixture(activeId: string, count: number) {
+  return (
+    <>
+      {activeId && (
+        <EmbeddedExtensionStage
+          activeId={activeId}
+          openTabs={[]}
+          onBack={vi.fn()}
+          onSelectTab={vi.fn()}
+          onCloseTab={vi.fn()}
+          onPopOut={vi.fn()}
+        />
+      )}
+      {[0, 1].map((index) => (
+        <Dialog key={index} open={index < count}>
+          <DialogContent>
+            <DialogTitle>Update</DialogTitle>
+            <DialogDescription>Version</DialogDescription>
+          </DialogContent>
+        </Dialog>
+      ))}
+    </>
+  )
+}
+
+beforeEach(() => vi.clearAllMocks())
+
+it("hides native content until the last host dialog leaves the DOM", async () => {
+  const view = render(fixture("mijia", 0))
+  await waitFor(() => expect(openEmbeddedExtension).toHaveBeenCalledTimes(1))
+  view.rerender(fixture("mijia", 1))
+  await waitFor(() => expect(hideAllEmbeddedExtensions).toHaveBeenCalledTimes(1))
+  view.rerender(fixture("mijia", 2))
+  view.rerender(fixture("mijia", 1))
+  expect(openEmbeddedExtension).toHaveBeenCalledTimes(1)
+  view.rerender(fixture("mijia", 0))
+  await waitFor(() => expect(openEmbeddedExtension).toHaveBeenCalledTimes(2))
+  expect(openEmbeddedExtension).toHaveBeenLastCalledWith("mijia", "zh", expect.any(Object))
+})
+
+it("restores only the current tab when mounted beneath a dialog", async () => {
+  const view = render(fixture("mijia", 1))
+  await waitFor(() => expect(hideAllEmbeddedExtensions).toHaveBeenCalled())
+  view.rerender(fixture("hardware", 1))
+  view.rerender(fixture("hardware", 0))
+  await waitFor(() => expect(openEmbeddedExtension).toHaveBeenCalledTimes(1))
+  expect(openEmbeddedExtension).toHaveBeenCalledWith("hardware", "zh", expect.any(Object))
+})

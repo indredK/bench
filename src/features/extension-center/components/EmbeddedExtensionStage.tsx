@@ -4,6 +4,7 @@ import { ArrowLeft, ExternalLink, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import {
+  hideAllEmbeddedExtensions,
   openEmbeddedExtension,
   setEmbeddedExtensionBounds,
 } from "@/lib/tauri/commands/extension-center"
@@ -46,31 +47,47 @@ export function EmbeddedExtensionStage({
     const el = stageRef.current
     if (!el || !activeId) return undefined
 
-    let cancelled = false
-    const syncOpen = () => {
-      if (cancelled || !stageRef.current) return
-      const bounds = measureBounds(stageRef.current)
-      void openEmbeddedExtension(activeId, i18n.language, bounds)
+    // Native child webviews sit above every DOM layer. Radix portals mount
+    // directly under body and keep their overlay until the exit animation ends.
+    let blocked: boolean | undefined
+    let rafId = 0
+    const syncVisibility = () => {
+      const hasOverlay =
+        document.body.querySelector(
+          ':scope > [data-slot="dialog-overlay"], :scope > [data-slot="alert-dialog-overlay"], :scope > [data-slot="sheet-overlay"]',
+        ) !== null
+      if (blocked === hasOverlay) return
+      blocked = hasOverlay
+      cancelAnimationFrame(rafId)
+      if (blocked) {
+        void hideAllEmbeddedExtensions()
+        return
+      }
+      rafId = requestAnimationFrame(() => {
+        if (blocked || !stageRef.current) return
+        void openEmbeddedExtension(activeId, i18n.language, measureBounds(stageRef.current))
+      })
     }
-
-    const rafId = requestAnimationFrame(syncOpen)
+    const portals = new MutationObserver(syncVisibility)
+    portals.observe(document.body, { childList: true })
+    syncVisibility()
 
     const observer = new ResizeObserver(() => {
-      if (cancelled || !stageRef.current) return
+      if (blocked || !stageRef.current) return
       const bounds = measureBounds(stageRef.current)
       void setEmbeddedExtensionBounds(activeId, bounds)
     })
     observer.observe(el)
 
     const handleResize = () => {
-      if (cancelled || !stageRef.current) return
+      if (blocked || !stageRef.current) return
       const bounds = measureBounds(stageRef.current)
       void setEmbeddedExtensionBounds(activeId, bounds)
     }
     window.addEventListener("resize", handleResize)
 
     return () => {
-      cancelled = true
+      portals.disconnect()
       cancelAnimationFrame(rafId)
       observer.disconnect()
       window.removeEventListener("resize", handleResize)
