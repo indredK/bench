@@ -192,6 +192,21 @@ test("plugin actions stay aligned while preparing and reinstall comes last", asy
       ext_embed_hide_all: null,
       ext_list_installed: [item],
       ext_market_list: { extensions: [extension], revokedHits: [] },
+      ext_runtime: {
+        root: "/mock/runtimes",
+        rows: [],
+        history: [],
+        cacheBytes: 0,
+        plugins: {
+          [item.id]: {
+            version: item.version,
+            required: [],
+            optional: [],
+            zh: "无需额外运行环境",
+            en: "No additional dependencies",
+          },
+        },
+      },
       ext_market_prepare: { __mockReject: { code: "offline", message: "Offline", afterMs: 1200 } },
     },
   })
@@ -203,7 +218,13 @@ test("plugin actions stay aligned while preparing and reinstall comes last", asy
   const anchor = page.getByText("Sample", { exact: true })
   const before = await anchor.boundingBox()
   await reinstall.click()
+  const environments = page.getByRole("dialog", { name: /运行环境|Environments/ })
+  await expect(
+    environments.getByText(/无额外必需环境|No additional runtimes required/),
+  ).toBeVisible()
   const status = page.locator("#page-notices [role=status]")
+  await expect(status).toHaveCount(0)
+  await environments.getByRole("button", { name: /继续获取插件|Get plugin/ }).click()
   await expect(status).toBeVisible()
   expect(await anchor.boundingBox()).toEqual(before)
   await expect(status).toHaveCount(0)

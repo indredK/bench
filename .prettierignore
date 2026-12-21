@@ -20,3 +20,5 @@ lefthook.yml
 pnpm-workspace.yaml
 .husky/
 # /bench-quality-cli managed
+
+src-tauri/src/extension_host/runtime/assets.json

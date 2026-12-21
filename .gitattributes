@@ -9,3 +9,5 @@
 *.woff2 binary
 *.zip binary
 *.gz binary
+
+src-tauri/src/extension_host/runtime/assets.* -text

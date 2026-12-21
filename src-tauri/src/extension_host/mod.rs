@@ -26,6 +26,7 @@ pub mod market;
 pub mod private_vault;
 pub mod records;
 pub mod registry;
+pub mod runtime;
 pub mod sidecar;
 pub mod signature;
 pub mod url;
@@ -57,6 +58,7 @@ pub struct ExtensionRootState(pub ExtensionRootSlot);
 pub fn init_extension_root<R: Runtime>(app: &AppHandle<R>, slot: &ExtensionRootSlot) {
     match app.path().app_data_dir() {
         Ok(dir) => {
+            let _ = runtime::ROOT.set(dir.join("runtimes"));
             let _ = slot.set(dir.join(EXT_DIR_NAME));
         }
         Err(e) => {

@@ -1,0 +1,125 @@
+{
+  "tag": "runtime-v1.0.0",
+  "assets": [
+    {
+      "id": "python",
+      "version": "3.13.18",
+      "target": "macos-aarch64",
+      "file": "python-3.13.18-macos-aarch64.zip",
+      "bytes": 22860871,
+      "sha": "69b8aa6a3ebf2c5a5595e0d75939cfa5031983e74129ab28f2048a2c28c0d3d5",
+      "tree": "d9cc8bab5a5e363230d24d256d13a8d8ef685db68728df2d679fe30f49bad865",
+      "entry": "bin/python3.13",
+      "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "license": "PSF + bundled notices"
+    },
+    {
+      "id": "services",
+      "version": "1.0.0",
+      "target": "macos-aarch64",
+      "file": "services-1.0.0-macos-aarch64.zip",
+      "bytes": 8381069,
+      "sha": "0bc9ea5bc3f816fab2f4ae9be92bea582a3f3ba02e0834c0e9638febc6a30184",
+      "tree": "078db8e98c8960944aff88a03b4eab5ae533354f97b790039451ced20006b54a",
+      "entry": "fastapi/__init__.py",
+      "source": "https://pypi.org/",
+      "license": "See versions.lock and dist-info licenses"
+    },
+    {
+      "id": "ffmpeg",
+      "version": "7.1",
+      "target": "macos-aarch64",
+      "file": "ffmpeg-7.1-macos-aarch64.zip",
+      "bytes": 21097670,
+      "sha": "15ca15b06010549bf6e48dd29e61579e3863f75d3fc70e9fdf00d36a85fb402c",
+      "tree": "d3c855dbe19a7acd89037e53ee677ecb31a59dfb966f79be8df1685c03bac729",
+      "entry": "ffmpeg",
+      "source": "https://pypi.org/project/imageio-ffmpeg/0.6.0/",
+      "license": "FFmpeg GPL, imageio-ffmpeg BSD"
+    },
+    {
+      "id": "whisper",
+      "version": "1.9.6",
+      "target": "macos-aarch64",
+      "file": "whisper-1.9.6-macos-aarch64.zip",
+      "bytes": 1093862,
+      "sha": "685c680c0ffc56d906a3f0d90cd754ff1a34e5704c6652d8645f51dd7a48dc2b",
+      "tree": "ee4c71d806b782310c35dff86a4b026a350147e7b381f864d5f501333b90c43a",
+      "entry": "whisper-cli",
+      "source": "https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6",
+      "license": "MIT"
+    },
+    {
+      "id": "python",
+      "version": "3.13.18",
+      "target": "windows-x86_64",
+      "file": "python-3.13.18-windows-x86_64.zip",
+      "bytes": 18758094,
+      "sha": "2cbf00a597224c0cf1907fc8ec03434555ac78b95eaf4fb59952d72cbe8ff9dc",
+      "tree": "69132ed0dbf61577a46381703fec36cd8c42a173704632a60c94bdeae3b6828f",
+      "entry": "python.exe",
+      "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "license": "PSF + bundled notices"
+    },
+    {
+      "id": "services",
+      "version": "1.0.0",
+      "target": "windows-x86_64",
+      "file": "services-1.0.0-windows-x86_64.zip",
+      "bytes": 8300702,
+      "sha": "249083131703fc8a437c5e65f1bada7d7a437efed9c3d30fe4709f0740112d04",
+      "tree": "5d6291b13ae0e97338c6574f4d97565cffb6ad35ef4e34f483f718f05d620b10",
+      "entry": "fastapi/__init__.py",
+      "source": "https://pypi.org/",
+      "license": "See versions.lock and dist-info licenses"
+    },
+    {
+      "id": "ffmpeg",
+      "version": "7.1",
+      "target": "windows-x86_64",
+      "file": "ffmpeg-7.1-windows-x86_64.zip",
+      "bytes": 31230616,
+      "sha": "5bfb80ad8c708c2639ed0121d16c3052237635a641e13ad9694b06a0f5549304",
+      "tree": "73dd479e1abde6103f7d770c669c34e73e784944df94b73b1b871d2e730c8ff5",
+      "entry": "ffmpeg.exe",
+      "source": "https://pypi.org/project/imageio-ffmpeg/0.6.0/",
+      "license": "FFmpeg GPL, imageio-ffmpeg BSD"
+    },
+    {
+      "id": "whisper",
+      "version": "1.9.6",
+      "target": "windows-x86_64",
+      "file": "whisper-1.9.6-windows-x86_64.zip",
+      "bytes": 819239,
+      "sha": "fceb9e3b00962255a0cea7f5b12385c5657f5104f645456d2d113874bb976109",
+      "tree": "b8af4666e3e0bf7a4d891e5c932ae6ea46ee77c4138e04ee6b6b9fa57f862017",
+      "entry": "whisper-cli.exe",
+      "source": "https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.6",
+      "license": "MIT"
+    },
+    {
+      "id": "yt-dlp",
+      "version": "2026.12.6",
+      "target": "any",
+      "file": "yt-dlp-2026.12.6-any.zip",
+      "bytes": 3032244,
+      "sha": "a2a3a194c7415ab9a4363e55bc79e8d1f94795497238a102219c2c3f00ec7059",
+      "tree": "4d3333c2a8ce5f7154ac0ef23d0e87d437588a69fc31f4ed0c59a0b01e700034",
+      "entry": "yt_dlp/__main__.py",
+      "source": "https://pypi.org/project/yt-dlp/2026.12.6/",
+      "license": "Unlicense + bundled notices"
+    },
+    {
+      "id": "whisper-tiny",
+      "version": "1.0.0",
+      "target": "any",
+      "file": "whisper-tiny-1.0.0-any.zip",
+      "bytes": 69737009,
+      "sha": "46d0a641d8db7bf905bf2a7f038d164a3a3e06d6eb21eebe0649a99a190ed03e",
+      "tree": "93b26fc3928b0bd9cde69f04b3da7c9fc99bd0abae2999405d774bd5204fbce2",
+      "entry": "ggml-tiny.bin",
+      "source": "https://huggingface.co/ggerganov/whisper.cpp",
+      "license": "Whisper MIT"
+    }
+  ]
+}

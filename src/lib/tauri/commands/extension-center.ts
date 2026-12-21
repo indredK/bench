@@ -181,3 +181,8 @@ export type {
   PrivateVaultStatus,
   SidecarResourceSnapshot,
 }
+
+import type { RuntimeAction } from "@/lib/tauri/types/extension-center"
+export function manageRuntime(action: RuntimeAction, ids: string[] = []) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.runtime, { action, ids })
+}

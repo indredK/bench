@@ -93,6 +93,13 @@ pub fn media_cancel(webview: tauri::Webview) -> AppResult<()> {
 }
 
 fn program(name: &str) -> AppResult<PathBuf> {
+    if name == "ffmpeg" || name == "whisper-cli" {
+        return crate::extension_host::runtime::tool(if name == "ffmpeg" {
+            "ffmpeg"
+        } else {
+            "whisper"
+        });
+    }
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let mut dirs = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
@@ -179,7 +186,14 @@ async fn download(job: &Job, dir: &Path, link: &str, quality: &str) -> AppResult
     if provider == "channels" {
         return Err(error("MEDIA_PLATFORM"));
     }
-    let mut cmd = Command::new(program("yt-dlp")?);
+    let mut cmd = Command::new(crate::extension_host::runtime::tool("python")?);
+    cmd.args([
+        "-I",
+        "-B",
+        "-c",
+        "import sys;sys.path.insert(0,sys.argv.pop(1));import yt_dlp;yt_dlp.main()",
+    ])
+    .arg(crate::extension_host::runtime::library("yt-dlp")?);
     let ffmpeg = program("ffmpeg")?;
     cmd.current_dir(dir)
         .args([
@@ -382,7 +396,7 @@ pub async fn media_transcribe(webview: tauri::Webview, language: String) -> AppR
         .filter(|p| p.is_absolute() && p.is_file())
     {
         Some(path) => path,
-        None => pick(&webview, &["bin"])?,
+        None => crate::extension_host::runtime::tool("whisper-tiny")?,
     };
     let dir = folder(&webview)?;
     transcribe(&job, &input, &weights, &dir, &language).await?;

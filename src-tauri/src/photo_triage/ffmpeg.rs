@@ -5,7 +5,6 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::OnceLock;
 
 use super::types::PhotoTriageCapabilities;
 
@@ -15,9 +14,13 @@ pub struct FfmpegInfo {
     pub path: Option<PathBuf>,
 }
 
-static FFMPEG: OnceLock<FfmpegInfo> = OnceLock::new();
-
 fn detect_once() -> FfmpegInfo {
+    if let Ok(path) = crate::extension_host::runtime::tool("ffmpeg") {
+        return FfmpegInfo {
+            has_ffmpeg: true,
+            path: Some(path),
+        };
+    }
     let candidates: Vec<PathBuf> =
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
             .map(|p| p.join("ffmpeg"))
@@ -43,8 +46,8 @@ fn detect_once() -> FfmpegInfo {
     }
 }
 
-pub fn detect() -> &'static FfmpegInfo {
-    FFMPEG.get_or_init(detect_once)
+pub fn detect() -> FfmpegInfo {
+    detect_once()
 }
 
 pub fn capabilities() -> PhotoTriageCapabilities {

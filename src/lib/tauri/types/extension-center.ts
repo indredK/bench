@@ -141,3 +141,31 @@ export interface ExtensionPipeMessage {
   payload: unknown
   timestampMs: number
 }
+
+export type RuntimeAction = "status" | "install" | "repair" | "remove"
+export interface RuntimeRow {
+  previous: number
+  asset: {
+    id: string
+    version: string
+    bytes: number
+    source: string
+    license: string
+    sha: string
+  }
+  ready: boolean
+  installed: boolean
+  size: number
+  cached: boolean
+  users: string[]
+}
+export interface RuntimeReport {
+  history: { id: string; version: string; action: string; time: number }[]
+  cacheBytes: number
+  root: string
+  rows: RuntimeRow[]
+  plugins: Record<
+    string,
+    { version: string; required: string[]; optional: string[]; zh: string; en: string }
+  >
+}
