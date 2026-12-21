@@ -11,7 +11,7 @@ use std::{
     sync::OnceLock,
     time::Duration,
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 pub(super) static ROOT: OnceLock<PathBuf> = OnceLock::new();
 #[derive(Deserialize, Serialize, Clone)]
@@ -27,7 +27,7 @@ struct Asset {
     source: String,
     license: String,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone)]
 struct Plan {
     id: String,
     tag: String,
@@ -201,12 +201,7 @@ pub(crate) fn library(id: &str) -> AppResult<PathBuf> {
     }
     Ok(dir)
 }
-/// Installed optional Python libraries the plugin's signed plan declares. Missing
-/// optional assets are skipped so the plugin still starts without them.
-pub(crate) fn optional_libraries(extension_id: &str, version: &str) -> Vec<PathBuf> {
-    let Ok(c) = catalog() else {
-        return Vec::new();
-    };
+fn plan_for(c: &Catalog, extension_id: &str, version: &str) -> Option<Plan> {
     let record = root().ok().map(|r| {
         r.with_file_name("runtime-registry")
             .join("versions")
@@ -215,11 +210,17 @@ pub(crate) fn optional_libraries(extension_id: &str, version: &str) -> Vec<PathB
     let saved = record
         .and_then(|p| fs::read(p).ok())
         .and_then(|v| decode(&v, &c.tag).ok());
-    let plan = saved
-        .as_ref()
-        .or_else(|| c.plugins.get(extension_id))
-        .filter(|p| p.id == extension_id && p.version == version);
-    let Some(plan) = plan else {
+    saved
+        .or_else(|| c.plugins.get(extension_id).cloned())
+        .filter(|p| p.id == extension_id && p.version == version)
+}
+/// Installed optional Python libraries the plugin's signed plan declares. Missing
+/// optional assets are skipped so the plugin still starts without them.
+pub(crate) fn optional_libraries(extension_id: &str, version: &str) -> Vec<PathBuf> {
+    let Ok(c) = catalog() else {
+        return Vec::new();
+    };
+    let Some(plan) = plan_for(&c, extension_id, version) else {
         return Vec::new();
     };
     ["pycryptodome", "unicorn"]
@@ -496,6 +497,98 @@ async fn download(app: &AppHandle, tag: &str, a: &Asset) -> AppResult<()> {
     fs::rename(part, file)?;
     Ok(())
 }
+async fn install_asset(app: &AppHandle, c: &Catalog, id: &str) -> AppResult<()> {
+    let a = asset(c, id)?;
+    let dir = directory(a)?;
+    if matches!(id, "python" | "services")
+        && dir.exists()
+        && !super::sidecar::ext_services_list_all()?.is_empty()
+    {
+        return Err(AppError::new(
+            "RUNTIME_BUSY",
+            "Stop running plugin services before changing Python",
+        ));
+    }
+    if matches!(id, "services" | "yt-dlp" | "pycryptodome" | "unicorn") {
+        tool("python")?;
+    }
+    let check = a.clone();
+    let local = tokio::task::spawn_blocking(move || cached(&check))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?;
+    if !local {
+        download(app, &c.tag, a).await?
+    }
+    if !super::private_vault::is_unlocked() {
+        return Err(AppError::forbidden_path("Bench locked"));
+    }
+    let copy = a.clone();
+    tokio::task::spawn_blocking(move || activate(&catalog()?, &copy))
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))??;
+    Ok(())
+}
+
+fn append_history(id: &str, version: &str, action: &str) -> AppResult<()> {
+    use std::io::Write as _;
+    let log = root()?.with_file_name("runtime-registry");
+    fs::create_dir_all(&log)?;
+    let mut out = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log.join("history.jsonl"))?;
+    writeln!(
+        out,
+        "{}",
+        serde_json::json!({"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),"id":id,"version":version,"action":action})
+    )?;
+    Ok(())
+}
+
+/// 插件窗口按自己的签名运行计划按需安装可选组件；不能安装计划外资产。
+#[tauri::command]
+pub async fn ext_runtime_install(
+    app: AppHandle,
+    webview: tauri::Webview,
+    id: String,
+) -> AppResult<serde_json::Value> {
+    let label = webview.label().to_string();
+    let extension_id = label
+        .strip_prefix(super::acl::EXT_WINDOW_PREFIX)
+        .ok_or_else(|| {
+            AppError::forbidden_path("Only plugin windows may install plugins' runtimes")
+        })?
+        .to_string();
+    if !super::private_vault::is_unlocked() {
+        return Err(AppError::forbidden_path("Unlock Bench first"));
+    }
+    let _guard = super::mutation_guard()?;
+    let c = catalog()?;
+    let ext_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::internal(format!("resolve app data dir failed: {e}")))?
+        .join(super::assets::EXT_DIR_NAME)
+        .join(&extension_id);
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &fs::read(ext_dir.join("manifest.json"))
+            .map_err(|e| AppError::not_found(format!("{e}")))?,
+    )
+    .map_err(|e| AppError::invalid_input(format!("invalid manifest: {e}")))?;
+    let version = manifest["version"].as_str().unwrap_or_default().to_string();
+    let plan = plan_for(&c, &extension_id, &version)
+        .ok_or_else(|| AppError::forbidden_path("Plugin runtime plan is unavailable"))?;
+    if !plan.optional.iter().any(|dep| dep == &id) {
+        return Err(AppError::forbidden_path(
+            "Runtime is not an optional dependency of this plugin",
+        ));
+    }
+    let a = asset(&c, &id)?;
+    install_asset(&app, &c, &id).await?;
+    append_history(&id, &a.version, "install")?;
+    Ok(serde_json::json!({"ok": true, "id": id, "version": a.version}))
+}
+
 #[tauri::command]
 pub async fn ext_runtime(
     app: AppHandle,
@@ -514,37 +607,9 @@ pub async fn ext_runtime(
     for id in ids {
         let a = asset(&c, &id)?;
         let dir = directory(a)?;
-        if matches!(id.as_str(), "python" | "services")
-            && dir.exists()
-            && !super::sidecar::ext_services_list_all()?.is_empty()
-        {
-            return Err(AppError::new(
-                "RUNTIME_BUSY",
-                "Stop running plugin services before changing Python",
-            ));
-        }
         match action.as_str() {
             "install" | "repair" => {
-                if matches!(
-                    id.as_str(),
-                    "services" | "yt-dlp" | "pycryptodome" | "unicorn"
-                ) {
-                    tool("python")?;
-                }
-                let check = a.clone();
-                let local = tokio::task::spawn_blocking(move || cached(&check))
-                    .await
-                    .map_err(|e| AppError::internal(e.to_string()))?;
-                if !local {
-                    download(&app, &c.tag, a).await?
-                }
-                if !super::private_vault::is_unlocked() {
-                    return Err(AppError::forbidden_path("Bench locked"));
-                }
-                let copy = a.clone();
-                tokio::task::spawn_blocking(move || activate(&catalog()?, &copy))
-                    .await
-                    .map_err(|e| AppError::internal(e.to_string()))??;
+                install_asset(&app, &c, &id).await?;
             }
             "remove" => {
                 if !users(&c, &id)?.is_empty()
@@ -567,18 +632,7 @@ pub async fn ext_runtime(
             }
             _ => return Err(AppError::invalid_input("Unknown runtime command")),
         }
-        use std::io::Write as _;
-        let log = root()?.with_file_name("runtime-registry");
-        fs::create_dir_all(&log)?;
-        let mut out = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log.join("history.jsonl"))?;
-        writeln!(
-            out,
-            "{}",
-            serde_json::json!({"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),"id":id,"version":a.version,"action":action})
-        )?;
+        append_history(&id, &a.version, &action)?;
     }
     tokio::task::spawn_blocking(move || status(&c))
         .await

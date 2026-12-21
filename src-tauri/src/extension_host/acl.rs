@@ -35,6 +35,8 @@ pub const EXTENSION_ALLOWED_COMMANDS: &[&str] = &[
     "ext_service_start",
     "ext_service_stop",
     "ext_service_status",
+    // 插件按自身签名运行计划安装可选运行时资产（仅 optional 列表内）
+    "ext_runtime_install",
     // 插件间数据管道总线
     "ext_pipe_send",
     "ext_pipe_consume",
@@ -329,6 +331,7 @@ mod tests {
             "ext_uninstall",
             "ext_data_dir",
             "ext_capabilities",
+            "ext_runtime_install",
         ] {
             assert!(is_command_allowed(command));
         }
