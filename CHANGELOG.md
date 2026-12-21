@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.48.0](https://github.com/indredK/bench/compare/v1.47.2...v1.48.0) (2026-12-21)
+
+
+### Features
+
+* **extensions:** install versioned shared runtimes before plugin download ([381ff0b](https://github.com/indredK/bench/commit/381ff0bc4f981f70616a896f233e1e945c75ae22))
+* **extensions:** provision shared signed runtimes before plugin downloads ([c7b3701](https://github.com/indredK/bench/commit/c7b37014122fda4ef9a415f1c3452ac7b58497d2))
+
+
+### Bug Fixes
+
+* **extensions:** align runtime IPC and reinstall checks ([df87a13](https://github.com/indredK/bench/commit/df87a130d99a69883a2ea2e14173f11bd0a9f699))
+
 ## [1.47.2](https://github.com/indredK/bench/compare/v1.47.1...v1.47.2) (2026-12-21)
 
 
