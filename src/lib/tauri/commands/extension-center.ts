@@ -141,8 +141,16 @@ export function prepareMarketInstall(extensionId: string, version: string) {
 }
 
 /** 安装第二步（信任确认后）：重校验 → 版本单调 → 原子落位。 */
-export function commitMarketInstall(extensionId: string, version: string) {
-  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.marketCommit, { extensionId, version })
+export function commitMarketInstall(
+  extensionId: string,
+  version: string,
+  requirementsAccepted: boolean,
+) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.marketCommit, {
+    extensionId,
+    version,
+    requirementsAccepted,
+  })
 }
 
 /** 读取插件子系统诊断（审计日志 + 运行时错误尾部）。 */

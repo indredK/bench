@@ -1058,9 +1058,10 @@ export const TAURI_COMMAND_CONTRACTS = {
     { extensionId: string; version: string },
     MarketInstallPreview
   >()("ext_market_prepare"),
-  ext_market_commit: defineTauriCommand<{ extensionId: string; version: string }, void>()(
-    "ext_market_commit",
-  ),
+  ext_market_commit: defineTauriCommand<
+    { extensionId: string; version: string; requirementsAccepted: boolean },
+    void
+  >()("ext_market_commit"),
   ext_diagnostics: defineTauriCommand<undefined, ExtensionDiagnostics>()("ext_diagnostics"),
   native_app_market_list: defineTauriCommand<undefined, NativeAppMarketItem[]>()(
     "native_app_market_list",
@@ -1899,7 +1900,7 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_private_vault_change_pin: ["currentPin", "newPin"],
   ext_market_list: [],
   ext_market_prepare: ["extensionId", "version"],
-  ext_market_commit: ["extensionId", "version"],
+  ext_market_commit: ["extensionId", "version", "requirementsAccepted"],
   ext_diagnostics: [],
   native_app_market_list: [],
   native_app_check_versions: [],

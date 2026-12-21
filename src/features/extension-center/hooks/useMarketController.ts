@@ -77,38 +77,49 @@ export function useMarketController() {
   )
 
   /** commit：信任确认后落位。 */
-  const confirmInstall = useCallback(async () => {
-    const preview = useExtensionCenterStore.getState().pendingPreview
-    if (!preview || useExtensionCenterStore.getState().committing) return
-    const current = useExtensionCenterStore.getState().items.find((item) => item.id === preview.id)
-    setCommitting(true)
-    setBusy(preview.id, true)
-    try {
-      await commitMarketInstall(preview.id, preview.version)
-      toast.success(
-        !current
-          ? t("extensionCenter.market.toastInstalled")
-          : current.version === preview.version
-            ? t("extensionCenter.market.reinstalled")
-            : t("extensionCenter.market.updated"),
+  const confirmInstall = useCallback(
+    async (reviewed: typeof pendingPreview) => {
+      const preview = useExtensionCenterStore.getState().pendingPreview
+      if (
+        !preview?.requirements ||
+        reviewed !== preview ||
+        preview.requirements.version !== preview.version ||
+        useExtensionCenterStore.getState().committing
       )
-      setPendingPreview(null)
+        return
+      const current = useExtensionCenterStore
+        .getState()
+        .items.find((item) => item.id === preview.id)
+      setCommitting(true)
+      setBusy(preview.id, true)
       try {
-        setItems(await listInstalledExtensions())
-        useExtensionCenterStore.getState().setError(null)
-      } catch (error) {
-        useExtensionCenterStore.getState().setError(parseCommandError(error))
-        toast.error(t("extensionCenter.loadFailed"))
+        await commitMarketInstall(preview.id, preview.version, reviewed === preview)
+        toast.success(
+          !current
+            ? t("extensionCenter.market.toastInstalled")
+            : current.version === preview.version
+              ? t("extensionCenter.market.reinstalled")
+              : t("extensionCenter.market.updated"),
+        )
+        setPendingPreview(null)
+        try {
+          setItems(await listInstalledExtensions())
+          useExtensionCenterStore.getState().setError(null)
+        } catch (error) {
+          useExtensionCenterStore.getState().setError(parseCommandError(error))
+          toast.error(t("extensionCenter.loadFailed"))
+        }
+        void refreshMarket()
+      } catch (rawError) {
+        setPendingPreview(null)
+        toast.error(translateError(t, rawError, t("extensionCenter.market.commitFailed")))
+      } finally {
+        setBusy(preview.id, false)
+        setCommitting(false)
       }
-      void refreshMarket()
-    } catch (rawError) {
-      setPendingPreview(null)
-      toast.error(translateError(t, rawError, t("extensionCenter.market.commitFailed")))
-    } finally {
-      setBusy(preview.id, false)
-      setCommitting(false)
-    }
-  }, [setBusy, refreshMarket, setCommitting, setItems, setPendingPreview, t])
+    },
+    [setBusy, refreshMarket, setCommitting, setItems, setPendingPreview, t],
+  )
 
   const cancelInstall = useCallback(() => {
     if (!useExtensionCenterStore.getState().committing) setPendingPreview(null)

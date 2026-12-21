@@ -34,3 +34,9 @@
 - [../../extension-workflow.md](../../explanation/extension-workflow.md) — 架构边界、仓库组织、作者侧与宿主侧工作流
 - [../../product-specs/extension-center.md](../../reference/product-specs/extension-center.md) — 插件中心功能规格
 - [../../planned/extension-center.md](../../roadmap/planned/extension-center.md) — 插件中心未完成项
+
+### 安装前的运行要求
+
+安装、更新和重新安装共用同一个确认窗口。下载到临时目录的插件包经校验后，窗口显示包大小、当前版本运行要求和申请的权限。确认仅用于本次插件安装。额外工具、模型和厂商组件必须另行说明并获得用户同意后才能下载。
+
+市场发布者在条目的 `description.requirements` 中提供 `version`、`zh` 和 `en`。版本必须与目标插件包一致。两种语言都要说明必要依赖、可选组件、是否联网、缺失影响及是否需另行下载。无需依赖时也应明确说明。缺少说明、版本不符或未勾选时禁止安装。旧版客户端可以忽略新增的说明字段。

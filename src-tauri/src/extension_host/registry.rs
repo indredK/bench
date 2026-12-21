@@ -85,6 +85,17 @@ pub struct RegistryDisplay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zh: Option<String>,
     pub en: String,
+    // Nested in description for compatibility with clients that reject unknown version fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<RuntimeRequirements>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeRequirements {
+    pub version: String,
+    pub zh: String,
+    pub en: String,
 }
 
 /// 发布者信息。

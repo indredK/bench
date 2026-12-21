@@ -54,6 +54,7 @@ export interface RevokedHit {
 
 /** 安装预览（Rust `MarketInstallPreview`；A4-1 信任披露数据源）。 */
 export interface MarketInstallPreview {
+  requirements: { version: string; zh: string; en: string } | null
   id: string
   version: string
   displayEn: string

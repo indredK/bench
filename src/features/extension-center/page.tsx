@@ -322,7 +322,7 @@ export default function ExtensionCenterPage() {
         preview={pendingPreview}
         installedVersion={pendingPreview ? installedVersions[pendingPreview.id] : undefined}
         committing={committing}
-        onConfirm={() => void confirmInstall()}
+        onConfirm={confirmInstall}
         onCancel={cancelInstall}
       />
 

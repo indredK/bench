@@ -716,9 +716,22 @@ pub struct MarketInstallPreview {
     pub display_zh: Option<String>,
     pub publisher_name: Option<String>,
     pub size_bytes: u64,
+    pub requirements: Option<registry::RuntimeRequirements>,
     /// 产物 manifest 申请的宿主命令（ACL 披露）。
     pub acl_commands: Vec<String>,
 }
+
+fn runtime_notice(entry: &RegistryEntry, version: &str) -> Option<registry::RuntimeRequirements> {
+    entry
+        .description
+        .as_ref()?
+        .requirements
+        .as_ref()
+        .filter(|r| r.version == version && !r.zh.trim().is_empty() && !r.en.trim().is_empty())
+        .cloned()
+}
+
+static REVIEW: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 
 /// 预览目录：`$APPDATA/extension-cache/preview/<id>-<version>/`。
 fn preview_dir<R: Runtime>(
@@ -781,6 +794,10 @@ pub async fn ext_market_prepare(
                 "extension `{extension_id}` version `{version}` not found in registry"
             ))
         })?;
+    let requirements = runtime_notice(entry, &version);
+    *REVIEW
+        .lock()
+        .map_err(|_| AppError::internal("review lock unavailable"))? = None;
     if version_entry.yanked {
         return Err(AppError::invalid_input(format!(
             "extension `{extension_id}` version `{version}` has been yanked"
@@ -881,15 +898,24 @@ pub async fn ext_market_prepare(
     // 收尾：清理（成功时 zip 可删；失败时预览目录一并清理）。
     let _ = fs::remove_file(&zip_path);
     match prepared {
-        Ok(manifest) => Ok(MarketInstallPreview {
-            id: manifest.id.clone(),
-            version: manifest.version.clone(),
-            display_en: manifest.display_name("en").to_string(),
-            display_zh: manifest.display.zh.clone(),
-            publisher_name: entry.publisher.as_ref().map(|p| p.name.clone()),
-            size_bytes: version_entry.size,
-            acl_commands: manifest.acl.commands.clone(),
-        }),
+        Ok(manifest) => {
+            if requirements.is_some() {
+                *REVIEW
+                    .lock()
+                    .map_err(|_| AppError::internal("review lock unavailable"))? =
+                    Some((extension_id.clone(), version.clone()));
+            }
+            Ok(MarketInstallPreview {
+                requirements,
+                id: manifest.id.clone(),
+                version: manifest.version.clone(),
+                display_en: manifest.display_name("en").to_string(),
+                display_zh: manifest.display.zh.clone(),
+                publisher_name: entry.publisher.as_ref().map(|p| p.name.clone()),
+                size_bytes: version_entry.size,
+                acl_commands: manifest.acl.commands.clone(),
+            })
+        }
         Err(error) => {
             let _ = fs::remove_dir_all(&staging_dir);
             audit::record(
@@ -911,8 +937,23 @@ pub async fn ext_market_commit(
     app: AppHandle,
     extension_id: String,
     version: String,
+    requirements_accepted: bool,
 ) -> AppResult<()> {
     let _guard = super::mutation_guard()?;
+    let reviewed = REVIEW
+        .lock()
+        .map_err(|_| AppError::internal("review lock unavailable"))?
+        .take();
+    if !super::private_vault::is_unlocked()
+        || !requirements_accepted
+        || reviewed
+            .as_ref()
+            .is_none_or(|(id, v)| id != &extension_id || v != &version)
+    {
+        return Err(AppError::invalid_input(
+            "Review runtime requirements before installing",
+        ));
+    }
     if !super::manifest::is_valid_extension_id(&extension_id) {
         return Err(AppError::invalid_input(format!(
             "invalid extension id `{extension_id}`"
@@ -1304,6 +1345,25 @@ mod tests {
         }
         let (hash, size) = sha256_and_size(&zip_path).expect("hash zip");
         (zip_path, hash, size)
+    }
+
+    #[test]
+    fn require_complete_version_matched_notice() {
+        let mut entry: RegistryEntry = serde_json::from_str(r#"{"id":"sample","display":{"en":"Sample"},"description":{"en":"Example","requirements":{"version":"1.0.0","zh":"无需依赖","en":"No dependencies"}}}"#).unwrap();
+        assert!(runtime_notice(&entry, "1.0.0").is_some());
+        assert!(runtime_notice(&entry, "1.0.1").is_none());
+        entry
+            .description
+            .as_mut()
+            .unwrap()
+            .requirements
+            .as_mut()
+            .unwrap()
+            .zh
+            .clear();
+        assert!(runtime_notice(&entry, "1.0.0").is_none());
+        entry.description = None;
+        assert!(runtime_notice(&entry, "1.0.0").is_none());
     }
 
     fn registry_version(hash: &str, size: u64) -> RegistryVersion {

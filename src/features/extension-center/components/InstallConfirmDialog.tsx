@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import {
@@ -26,14 +27,19 @@ export function InstallConfirmDialog({
   installedVersion?: string
   preview: MarketInstallPreview | null
   committing: boolean
-  onConfirm: () => void
+  onConfirm: (reviewed: MarketInstallPreview) => void
   onCancel: () => void
 }) {
   const { t } = useTranslation()
   const locale = useResolvedLocale()
+  const [accepted, setAccepted] = useState<MarketInstallPreview | null>(null)
+  const notice = preview?.requirements
+  const valid =
+    !!notice && notice.version === preview?.version && !!notice.zh.trim() && !!notice.en.trim()
+  const allowed = valid && accepted === preview && !committing
   return (
     <Dialog open={preview !== null} onOpenChange={(open) => !open && !committing && onCancel()}>
-      <DialogContent>
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {installedVersion && installedVersion === preview?.version
@@ -61,6 +67,29 @@ export function InstallConfirmDialog({
         </DialogHeader>
         {preview && (
           <div className="flex flex-col gap-3 text-sm">
+            <section className="bg-muted/40 space-y-2 rounded-md border p-3 break-words">
+              <h3 className="font-medium">
+                {t("extensionCenter.market.runtimeTitle")} ·{" "}
+                {preview.sizeBytes.toLocaleString(locale)} B
+              </h3>
+              {valid ? (
+                <>
+                  <p>{selectMetadata(locale, notice)}</p>
+                  <label className="flex items-start gap-2">
+                    <input
+                      type="checkbox"
+                      className="mt-1 shrink-0"
+                      disabled={committing}
+                      checked={accepted === preview}
+                      onChange={(event) => setAccepted(event.target.checked ? preview : null)}
+                    />
+                    {t("extensionCenter.market.runtimeAccept")}
+                  </label>
+                </>
+              ) : (
+                <p role="alert">{t("extensionCenter.market.runtimeMissing")}</p>
+              )}
+            </section>
             {installedVersion && (
               <p>
                 {installedVersion} → {preview.version} · {t("extensionCenter.market.replaceHint")}
@@ -91,7 +120,7 @@ export function InstallConfirmDialog({
           <Button variant="ghost" onClick={onCancel} disabled={committing}>
             {t("extensionCenter.cancel")}
           </Button>
-          <Button onClick={onConfirm} disabled={committing}>
+          <Button onClick={() => allowed && preview && onConfirm(preview)} disabled={!allowed}>
             {committing
               ? t("extensionCenter.market.installing")
               : t("extensionCenter.market.trustAndInstall")}
