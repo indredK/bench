@@ -55,7 +55,7 @@ export function RuntimeManager({ request, close, proceed }: Props) {
   const rows = report?.rows ?? []
   const ids = plan ? [...plan.required, ...extras] : choice ? [choice.row.asset.id] : []
   if (
-    ids.some((id) => ["services", "yt-dlp"].includes(id)) &&
+    ids.some((id) => ["services", "yt-dlp", "pycryptodome", "unicorn"].includes(id)) &&
     !ids.includes("python") &&
     choice?.action !== "remove"
   )
@@ -180,7 +180,11 @@ export function RuntimeManager({ request, close, proceed }: Props) {
                     busy ||
                     !!r.users.length ||
                     (r.asset.id === "python" &&
-                      rows.some((x) => x.installed && ["yt-dlp", "services"].includes(x.asset.id)))
+                      rows.some(
+                        (x) =>
+                          x.installed &&
+                          ["yt-dlp", "services", "pycryptodome", "unicorn"].includes(x.asset.id),
+                      ))
                   }
                   onClick={() => choose({ row: r, action: "remove" })}
                 >

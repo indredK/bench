@@ -98,6 +98,54 @@
       "license": "MIT"
     },
     {
+      "id": "pycryptodome",
+      "version": "3.23.0",
+      "target": "macos-aarch64",
+      "file": "pycryptodome-3.23.0-macos-aarch64.zip",
+      "bytes": 2478094,
+      "sha": "f2398eb45a99c13d43916d811c2ba7d68ce5a7645691711dbb9cb7b9f50b3e7d",
+      "tree": "edd68bc9eed2bdaf0ac8a7049880579ca6bbee8cfa0a54ba127947c6b9d39a24",
+      "entry": "Crypto/__init__.py",
+      "source": "https://pypi.org/project/pycryptodome/3.23.0/",
+      "license": "BSD-2-Clause + Public Domain (PyCryptodome)"
+    },
+    {
+      "id": "pycryptodome",
+      "version": "3.23.0",
+      "target": "windows-x86_64",
+      "file": "pycryptodome-3.23.0-windows-x86_64.zip",
+      "bytes": 1784545,
+      "sha": "348be547590de53a0d153683543e19fb58fbaad66e2d95d3886b65dfde79c14c",
+      "tree": "f0a5b2d9662e18c3f80dbd495b880de0dc2fb53378f40e489dfb288b0c323779",
+      "entry": "Crypto/__init__.py",
+      "source": "https://pypi.org/project/pycryptodome/3.23.0/",
+      "license": "BSD-2-Clause + Public Domain (PyCryptodome)"
+    },
+    {
+      "id": "unicorn",
+      "version": "2.1.4",
+      "target": "macos-aarch64",
+      "file": "unicorn-2.1.4-macos-aarch64.zip",
+      "bytes": 5108867,
+      "sha": "e32c2a182adfaf3bc7899302836ade2e330eac23700e8d9b6a7723dc6a03716e",
+      "tree": "3f3be9715ea4088f5760a15131f1b4156255923258914035d98391ace022e125",
+      "entry": "unicorn/__init__.py",
+      "source": "https://pypi.org/project/unicorn/2.1.4/",
+      "license": "GPL-2.0-or-later (Unicorn Engine, Python binding BSD)"
+    },
+    {
+      "id": "unicorn",
+      "version": "2.1.4",
+      "target": "windows-x86_64",
+      "file": "unicorn-2.1.4-windows-x86_64.zip",
+      "bytes": 3342549,
+      "sha": "e20bb365c7235c2b59a1c26c947288ac21138fff73c83ba81116f6c69c5e3e63",
+      "tree": "c9335ec0a7faecce167d01442c330e9f57e0a1a2ff11d705c6e824c66e984a95",
+      "entry": "unicorn/__init__.py",
+      "source": "https://pypi.org/project/unicorn/2.1.4/",
+      "license": "GPL-2.0-or-later (Unicorn Engine, Python binding BSD)"
+    },
+    {
       "id": "yt-dlp",
       "version": "2026.12.6",
       "target": "any",
