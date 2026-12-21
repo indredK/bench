@@ -11,7 +11,7 @@ use std::{
     sync::OnceLock,
     time::Duration,
 };
-use tauri::{AppHandle, Webview};
+use tauri::AppHandle;
 
 pub(super) static ROOT: OnceLock<PathBuf> = OnceLock::new();
 #[derive(Deserialize, Serialize, Clone)]
@@ -132,7 +132,7 @@ fn root() -> AppResult<&'static PathBuf> {
 fn directory(a: &Asset) -> AppResult<PathBuf> {
     Ok(root()?
         .join(&a.id)
-        .join(format!("{}-{}", &a.version, &a.sha[..12])))
+        .join(format!("{}-{}", a.version, &a.sha[..12])))
 }
 fn asset<'a>(c: &'a Catalog, id: &str) -> AppResult<&'a Asset> {
     c.assets
@@ -448,7 +448,7 @@ async fn download(app: &AppHandle, tag: &str, a: &Asset) -> AppResult<()> {
 #[tauri::command]
 pub async fn ext_runtime(
     app: AppHandle,
-    webview: Webview,
+    webview: tauri::Webview,
     action: String,
     ids: Vec<String>,
 ) -> AppResult<serde_json::Value> {
