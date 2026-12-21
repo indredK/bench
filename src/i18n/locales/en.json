@@ -2776,7 +2776,10 @@
       "backToCenter": "Back to Center",
       "popOut": "Pop out window",
       "closeTab": "Close plugin",
-      "stageHint": "Running embedded inside the main Bench panel"
+      "stageHint": "Opening extension…",
+      "integrityFailed": "Extension file verification failed. Return to the extension center to update or reinstall it.",
+      "openFailed": "Could not open the extension. Retry or check its status in the extension center.",
+      "retry": "Retry"
     }
   },
   "integrations": {
