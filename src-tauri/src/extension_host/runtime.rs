@@ -201,6 +201,42 @@ pub(crate) fn library(id: &str) -> AppResult<PathBuf> {
     }
     Ok(dir)
 }
+/// Installed optional Python libraries the plugin's signed plan declares. Missing
+/// optional assets are skipped so the plugin still starts without them.
+pub(crate) fn optional_libraries(extension_id: &str, version: &str) -> Vec<PathBuf> {
+    let Ok(c) = catalog() else {
+        return Vec::new();
+    };
+    let record = root().ok().map(|r| {
+        r.with_file_name("runtime-registry")
+            .join("versions")
+            .join(format!("{extension_id}-{version}.json"))
+    });
+    let saved = record
+        .and_then(|p| fs::read(p).ok())
+        .and_then(|v| decode(&v, &c.tag).ok());
+    let plan = saved
+        .as_ref()
+        .or_else(|| c.plugins.get(extension_id))
+        .filter(|p| p.id == extension_id && p.version == version);
+    let Some(plan) = plan else {
+        return Vec::new();
+    };
+    ["pycryptodome", "unicorn"]
+        .into_iter()
+        .filter(|id| {
+            plan.required
+                .iter()
+                .chain(plan.optional.iter())
+                .any(|d| d == id)
+        })
+        .filter_map(|id| {
+            let a = asset(&c, id).ok()?;
+            let dir = directory(a).ok()?;
+            valid(a, &dir).then_some(dir)
+        })
+        .collect()
+}
 fn probe(c: &Catalog, ids: &[String]) -> AppResult<()> {
     for id in ids {
         let a = asset(c, id)?;
@@ -220,6 +256,21 @@ fn probe(c: &Catalog, ids: &[String]) -> AppResult<()> {
                 let py = asset(c, "python")?;
                 cmd = std::process::Command::new(directory(py)?.join(&py.entry));
                 cmd.args(["-I","-B","-c",if id=="services"{"import sys;sys.path.insert(0,sys.argv[1]);import fastapi,uvicorn,pydantic,httpx,requests,websockets,cryptography"}else{"import sys;sys.path.insert(0,sys.argv[1]);import yt_dlp"}]).arg(dir);
+            }
+            "pycryptodome" | "unicorn" => {
+                let py = asset(c, "python")?;
+                cmd = std::process::Command::new(directory(py)?.join(&py.entry));
+                cmd.args([
+                    "-I",
+                    "-B",
+                    "-c",
+                    if id == "pycryptodome" {
+                        "import sys;sys.path.insert(0,sys.argv[1]);from Crypto.Cipher import AES"
+                    } else {
+                        "import sys;sys.path.insert(0,sys.argv[1]);import unicorn.arm64_const"
+                    },
+                ])
+                .arg(dir);
             }
             "ffmpeg" => {
                 cmd.arg("-version");
@@ -474,7 +525,10 @@ pub async fn ext_runtime(
         }
         match action.as_str() {
             "install" | "repair" => {
-                if matches!(id.as_str(), "services" | "yt-dlp") {
+                if matches!(
+                    id.as_str(),
+                    "services" | "yt-dlp" | "pycryptodome" | "unicorn"
+                ) {
                     tool("python")?;
                 }
                 let check = a.clone();
@@ -496,8 +550,10 @@ pub async fn ext_runtime(
                 if !users(&c, &id)?.is_empty()
                     || (id == "python"
                         && c.assets.iter().any(|x| {
-                            matches!(x.id.as_str(), "services" | "yt-dlp")
-                                && directory(x).is_ok_and(|d| d.exists())
+                            matches!(
+                                x.id.as_str(),
+                                "services" | "yt-dlp" | "pycryptodome" | "unicorn"
+                            ) && directory(x).is_ok_and(|d| d.exists())
                         }))
                 {
                     return Err(AppError::invalid_input("Runtime still required"));

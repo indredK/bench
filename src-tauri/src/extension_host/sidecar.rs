@@ -240,22 +240,34 @@ pub fn ext_service_start(
     let mut cmd = match spec.runtime.as_str() {
         "python3" => {
             let mut c = Command::new(super::runtime::tool("python")?);
-            let deps = if extension_id == "soso" {
-                PathBuf::new()
+            let mut deps = if extension_id == "soso" {
+                Vec::new()
             } else {
-                super::runtime::library("services")?
+                vec![super::runtime::library("services")?]
             };
+            let version = fs::read_to_string(ext_dir.join("manifest.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|doc| doc["version"].as_str().map(str::to_string))
+                .unwrap_or_default();
+            deps.extend(super::runtime::optional_libraries(&extension_id, &version));
             c.args([
                 "-I",
                 "-B",
                 "-c",
                 r#"import sys,runpy
 deps=sys.argv.pop(1)
-if deps: sys.path.insert(0,deps)
+for dep in deps.split('\n'):
+    if dep: sys.path.insert(0,dep)
 sys.argv=sys.argv[1:]
 runpy.run_path(sys.argv[0],run_name="__main__")"#,
             ])
-            .arg(deps)
+            .arg(
+                deps.iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
             .arg(&entry_path);
             c.env("BENCH_MANAGED_PYTHON", "1");
             if let Ok(ff) = super::runtime::tool("ffmpeg") {
