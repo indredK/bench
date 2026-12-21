@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.49.2](https://github.com/indredK/bench/compare/v1.49.1...v1.49.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **extensions:** report embedded plugin verification failures and allow retry ([db69650](https://github.com/indredK/bench/commit/db69650cc18abec3fa6bae8a92b417ff441a93ea))
+* **extensions:** report embedded plugin verification failures and allow retry ([50fe4e7](https://github.com/indredK/bench/commit/50fe4e728f7fe38e0c3662df6a5a2b88839310cc))
+
 ## [1.49.1](https://github.com/indredK/bench/compare/v1.49.0...v1.49.1) (2026-12-21)
 
 
