@@ -81,7 +81,7 @@ impl Drop for Job {
 }
 
 #[tauri::command]
-pub fn media_cancel(webview: tauri::WebviewWindow) -> AppResult<()> {
+pub fn media_cancel(webview: tauri::Webview) -> AppResult<()> {
     if let Some(flag) = JOBS
         .lock()
         .map_err(|_| error("MEDIA_BUSY"))?
@@ -147,7 +147,7 @@ fn source(raw: &str) -> AppResult<&'static str> {
     }
 }
 
-fn folder(webview: &tauri::WebviewWindow) -> AppResult<PathBuf> {
+fn folder(webview: &tauri::Webview) -> AppResult<PathBuf> {
     let path = webview
         .dialog()
         .file()
@@ -220,7 +220,7 @@ async fn download(job: &Job, dir: &Path, link: &str, quality: &str) -> AppResult
 
 #[tauri::command]
 pub async fn media_download(
-    webview: tauri::WebviewWindow,
+    webview: tauri::Webview,
     links: Vec<String>,
     quality: String,
 ) -> AppResult<Vec<String>> {
@@ -266,7 +266,7 @@ pub async fn media_download(
     Ok(results)
 }
 
-fn pick(webview: &tauri::WebviewWindow, extensions: &[&str]) -> AppResult<PathBuf> {
+fn pick(webview: &tauri::Webview, extensions: &[&str]) -> AppResult<PathBuf> {
     let path = webview
         .dialog()
         .file()
@@ -366,10 +366,7 @@ async fn transcribe(
 }
 
 #[tauri::command]
-pub async fn media_transcribe(
-    webview: tauri::WebviewWindow,
-    language: String,
-) -> AppResult<String> {
+pub async fn media_transcribe(webview: tauri::Webview, language: String) -> AppResult<String> {
     if !matches!(language.as_str(), "zh" | "en" | "auto") {
         return Err(error("MEDIA_LANGUAGE"));
     }
