@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.47.2](https://github.com/indredK/bench/compare/v1.47.1...v1.47.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **extensions:** require version-specific runtime disclosure and consent before installation ([df5f01b](https://github.com/indredK/bench/commit/df5f01b10b824b37ab540f76b176efb36015d33b))
+* **media:** accept embedded plugin webviews in media commands and pickers ([4fee09c](https://github.com/indredK/bench/commit/4fee09cea98bffc5e73b7965942beb0012990ac7))
+* **media:** allow embedded plugins to open media pickers ([6eac896](https://github.com/indredK/bench/commit/6eac896a863dd4c550d27cbaf3a773b25ba1b2b0))
+
 ## [1.47.1](https://github.com/indredK/bench/compare/v1.47.0...v1.47.1) (2026-12-20)
 
 
