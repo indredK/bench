@@ -2776,7 +2776,10 @@
       "backToCenter": "返回插件中心",
       "popOut": "弹出独立窗口",
       "closeTab": "关闭插件",
-      "stageHint": "插件已内嵌运行在当前主面板区域"
+      "stageHint": "正在打开插件…",
+      "integrityFailed": "插件文件校验失败。请返回插件中心更新或重新安装此插件。",
+      "openFailed": "无法打开插件。请重试或返回插件中心检查插件状态。",
+      "retry": "重试"
     }
   },
   "integrations": {

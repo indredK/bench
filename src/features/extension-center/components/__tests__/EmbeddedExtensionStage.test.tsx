@@ -1,4 +1,4 @@
-import { render, waitFor } from "@testing-library/react"
+import { fireEvent, render, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest"
 
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
@@ -42,7 +42,10 @@ function fixture(activeId: string, count: number) {
   )
 }
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.mocked(openEmbeddedExtension).mockResolvedValue("extension")
+})
 
 it("hides native content until the last host dialog leaves the DOM", async () => {
   const view = render(fixture("mijia", 0))
@@ -64,4 +67,13 @@ it("restores only the current tab when mounted beneath a dialog", async () => {
   view.rerender(fixture("hardware", 0))
   await waitFor(() => expect(openEmbeddedExtension).toHaveBeenCalledTimes(1))
   expect(openEmbeddedExtension).toHaveBeenCalledWith("hardware", "zh", expect.any(Object))
+})
+
+it("reports invalid bundles and allows retrying the current extension", async () => {
+  vi.mocked(openEmbeddedExtension).mockRejectedValueOnce({ message: "bundle file size mismatch" })
+  const view = render(fixture("huawei-ai-life", 0))
+  await view.findByText("extensionCenter.embedded.integrityFailed")
+  fireEvent.click(view.getByText("extensionCenter.embedded.retry"))
+  await waitFor(() => expect(openEmbeddedExtension).toHaveBeenCalledTimes(2))
+  expect(view.queryByRole("alert")).toBeNull()
 })

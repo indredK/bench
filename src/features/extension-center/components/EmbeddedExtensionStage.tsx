@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { ArrowLeft, ExternalLink, X } from "lucide-react"
 
@@ -8,6 +8,7 @@ import {
   openEmbeddedExtension,
   setEmbeddedExtensionBounds,
 } from "@/lib/tauri/commands/extension-center"
+import { getErrorMessage } from "@/lib/tauri/errors"
 import { cn } from "@/lib/utils"
 import type { EmbeddedBounds, ExtensionSummary } from "@/lib/tauri/types/extension-center"
 import { selectMetadata, useResolvedLocale } from "@/features/extension-center/lib/metadata"
@@ -41,6 +42,8 @@ export function EmbeddedExtensionStage({
 }: EmbeddedExtensionStageProps) {
   const { t, i18n } = useTranslation()
   const locale = useResolvedLocale()
+  const [attempt, setAttempt] = useState(0)
+  const [failure, setFailure] = useState<{ id: string; integrity: boolean } | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -49,6 +52,7 @@ export function EmbeddedExtensionStage({
 
     // Native child webviews sit above every DOM layer. Radix portals mount
     // directly under body and keep their overlay until the exit animation ends.
+    let generation = 0
     let blocked: boolean | undefined
     let rafId = 0
     const syncVisibility = () => {
@@ -57,6 +61,7 @@ export function EmbeddedExtensionStage({
           ':scope > [data-slot="dialog-overlay"], :scope > [data-slot="alert-dialog-overlay"], :scope > [data-slot="sheet-overlay"]',
         ) !== null
       if (blocked === hasOverlay) return
+      const current = ++generation
       blocked = hasOverlay
       cancelAnimationFrame(rafId)
       if (blocked) {
@@ -65,7 +70,17 @@ export function EmbeddedExtensionStage({
       }
       rafId = requestAnimationFrame(() => {
         if (blocked || !stageRef.current) return
-        void openEmbeddedExtension(activeId, i18n.language, measureBounds(stageRef.current))
+        setFailure(null)
+        void openEmbeddedExtension(activeId, i18n.language, measureBounds(stageRef.current)).catch(
+          (error: unknown) => {
+            if (generation !== current) return
+            const message = getErrorMessage(error)
+            setFailure({
+              id: activeId,
+              integrity: /integrity|bundle file|unlisted|undeclared/i.test(message),
+            })
+          },
+        )
       })
     }
     const portals = new MutationObserver(syncVisibility)
@@ -87,12 +102,13 @@ export function EmbeddedExtensionStage({
     window.addEventListener("resize", handleResize)
 
     return () => {
+      generation++
       portals.disconnect()
       cancelAnimationFrame(rafId)
       observer.disconnect()
       window.removeEventListener("resize", handleResize)
     }
-  }, [activeId, i18n.language])
+  }, [activeId, i18n.language, attempt])
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -162,7 +178,18 @@ export function EmbeddedExtensionStage({
         ref={stageRef}
         className="bg-background text-muted-foreground flex flex-1 items-center justify-center text-xs"
       >
-        {t("extensionCenter.embedded.stageHint")}
+        {failure?.id === activeId ? (
+          <div role="alert" className="flex flex-col items-center gap-3 px-4 text-center">
+            {failure.integrity
+              ? t("extensionCenter.embedded.integrityFailed")
+              : t("extensionCenter.embedded.openFailed")}
+            <Button size="sm" variant="outline" onClick={() => setAttempt((value) => value + 1)}>
+              {t("extensionCenter.embedded.retry")}
+            </Button>
+          </div>
+        ) : (
+          t("extensionCenter.embedded.stageHint")
+        )}
       </div>
     </div>
   )
