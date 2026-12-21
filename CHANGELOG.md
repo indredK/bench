@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.49.0](https://github.com/indredK/bench/compare/v1.48.0...v1.49.0) (2026-12-21)
+
+
+### Features
+
+* **extensions:** provide PyCryptodome and Unicorn runtime assets ([4c3f025](https://github.com/indredK/bench/commit/4c3f0250faa2f05f0b8eaab4ad4ce5ae28901418))
+* **extensions:** provide PyCryptodome and Unicorn runtime assets ([c324141](https://github.com/indredK/bench/commit/c32414147b1aea175ae3571e3dfe69cce502649c))
+
 ## [1.48.0](https://github.com/indredK/bench/compare/v1.47.2...v1.48.0) (2026-12-21)
 
 
