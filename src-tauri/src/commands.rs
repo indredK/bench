@@ -363,6 +363,7 @@ macro_rules! app_invoke_handler {
             $crate::extension_host::market::native_app_uninstall,
             $crate::extension_host::market::native_app_open,
             $crate::extension_host::runtime::ext_runtime,
+            $crate::extension_host::runtime::ext_runtime_install,
             $crate::extension_host::market::ext_market_prepare,
             $crate::extension_host::market::ext_market_commit,
             $crate::extension_host::market::ext_diagnostics,

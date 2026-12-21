@@ -1058,6 +1058,10 @@ export const TAURI_COMMAND_CONTRACTS = {
   ext_runtime: defineTauriCommand<{ action: RuntimeAction; ids: string[] }, RuntimeReport>()(
     "ext_runtime",
   ),
+  ext_runtime_install: defineTauriCommand<
+    { id: string },
+    { ok: boolean; id: string; version: string }
+  >()("ext_runtime_install"),
   ext_market_list: defineTauriCommand<undefined, MarketListing>()("ext_market_list"),
   ext_market_prepare: defineTauriCommand<
     { extensionId: string; version: string },
@@ -1491,6 +1495,7 @@ export const TAURI_COMMANDS = {
     privateVaultConfigure: commandName("ext_private_vault_configure"),
     privateVaultChangePin: commandName("ext_private_vault_change_pin"),
     runtime: commandName("ext_runtime"),
+    runtimeInstall: commandName("ext_runtime_install"),
     marketList: commandName("ext_market_list"),
     marketPrepare: commandName("ext_market_prepare"),
     marketCommit: commandName("ext_market_commit"),
@@ -1905,6 +1910,7 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ],
   ext_private_vault_change_pin: ["currentPin", "newPin"],
   ext_runtime: ["action", "ids"],
+  ext_runtime_install: ["id"],
   ext_market_list: [],
   ext_market_prepare: ["extensionId", "version"],
   ext_market_commit: ["extensionId", "version", "requirementsAccepted"],
