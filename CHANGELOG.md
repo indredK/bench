@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.49.1](https://github.com/indredK/bench/compare/v1.49.0...v1.49.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **extensions:** add runtime install command contract ([14f8226](https://github.com/indredK/bench/commit/14f822657727b39d9fe890d8391b9e52e6b53c9a))
+* **extensions:** let plugins install optional runtime assets ([b3f6072](https://github.com/indredK/bench/commit/b3f607276ea63866062ad293eaa53e4b4bed852b))
+* **extensions:** let plugins install optional runtime assets ([40ef303](https://github.com/indredK/bench/commit/40ef30368946931c0742e557c4d16b140adf834e))
+
 ## [1.49.0](https://github.com/indredK/bench/compare/v1.48.0...v1.49.0) (2026-12-21)
 
 
