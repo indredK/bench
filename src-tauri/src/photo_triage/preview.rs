@@ -248,7 +248,7 @@ pub async fn ensure_proxy(
         let _permit = permit;
         let spawn_src = src.clone();
         let spawn_out = out.clone();
-        let info = ffmpeg::detect().clone();
+        let info = ffmpeg::detect();
         let kind_for_gen = kind;
         tauri::async_runtime::spawn_blocking(move || {
             // ffmpeg/sips 按扩展名推断输出格式，临时文件必须保留真实扩展名

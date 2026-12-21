@@ -366,7 +366,7 @@ async fn get_market_response_with_auth(
 }
 
 /// 通过 GitHub API 将私有 Release 下载地址解析为带鉴权的资产下载流。
-async fn download_market_asset_response(
+pub(super) async fn download_market_asset_response(
     download_url: &str,
     timeout: std::time::Duration,
     github_token: Option<&str>,
@@ -482,6 +482,9 @@ pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
         ));
     }
     let (doc, _base_url, _token) = fetch_registry(&app).await?;
+    for entry in &doc.extensions {
+        let _ = super::runtime::remember(entry);
+    }
 
     // 吊销通道（spec §5.3）：强制禁用 + 警示信息回传。
     let installed = ext_list_installed(app.clone()).unwrap_or_default();
@@ -829,6 +832,11 @@ pub async fn ext_market_prepare(
         )));
     }
 
+    if requirements.is_none() {
+        return Err(AppError::invalid_input("Runtime declaration required"));
+    }
+    super::runtime::remember(entry)?;
+    super::runtime::require(&extension_id, &version).await?;
     let staging_dir = preview_dir(&app, &extension_id, &version)?;
     let _ = fs::remove_dir_all(&staging_dir);
     fs::create_dir_all(&staging_dir)
@@ -940,6 +948,7 @@ pub async fn ext_market_commit(
     requirements_accepted: bool,
 ) -> AppResult<()> {
     let _guard = super::mutation_guard()?;
+    super::runtime::require(&extension_id, &version).await?;
     let reviewed = REVIEW
         .lock()
         .map_err(|_| AppError::internal("review lock unavailable"))?
@@ -1160,7 +1169,7 @@ fn verify_staged_package(
 }
 
 /// 流式计算文件 sha256 + 大小（与 integrity 模块一致的 hex 规则）。
-fn sha256_and_size(path: &Path) -> AppResult<(String, u64)> {
+pub(super) fn sha256_and_size(path: &Path) -> AppResult<(String, u64)> {
     let mut file =
         fs::File::open(path).map_err(|e| AppError::io(format!("open {}: {e}", path.display())))?;
     use std::io::Read as _;

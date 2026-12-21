@@ -239,8 +239,34 @@ pub fn ext_service_start(
 
     let mut cmd = match spec.runtime.as_str() {
         "python3" => {
-            let mut c = Command::new("python3");
-            c.arg(&entry_path);
+            let mut c = Command::new(super::runtime::tool("python")?);
+            let deps = if extension_id == "soso" {
+                PathBuf::new()
+            } else {
+                super::runtime::library("services")?
+            };
+            c.args([
+                "-I",
+                "-B",
+                "-c",
+                r#"import sys,runpy
+deps=sys.argv.pop(1)
+if deps: sys.path.insert(0,deps)
+sys.argv=sys.argv[1:]
+runpy.run_path(sys.argv[0],run_name="__main__")"#,
+            ])
+            .arg(deps)
+            .arg(&entry_path);
+            c.env("BENCH_MANAGED_PYTHON", "1");
+            if let Ok(ff) = super::runtime::tool("ffmpeg") {
+                if let Some(bin) = ff.parent() {
+                    if let Ok(path) = std::env::join_paths(std::iter::once(bin.to_owned()).chain(
+                        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+                    )) {
+                        c.env("PATH", path);
+                    }
+                }
+            }
             c
         }
         "node" => {

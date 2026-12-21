@@ -32,7 +32,8 @@ import {
 } from "@/lib/tauri/commands/extension-center"
 import type { ExtensionSummary } from "@/lib/tauri/types/extension-center"
 
-type TabKey = "installed" | "market" | "diagnostics"
+import { RuntimeManager } from "./components/RuntimeManager"
+type TabKey = "runtime" | "installed" | "market" | "diagnostics"
 
 export default function ExtensionCenterPage() {
   const { t } = useTranslation()
@@ -57,6 +58,7 @@ export default function ExtensionCenterPage() {
   const [openEmbeddedIds, setOpenEmbeddedIds] = useState<string[]>([])
   const [activeEmbeddedId, setActiveEmbeddedId] = useState<string | null>(null)
 
+  const [request, setRequest] = useState<{ id: string; version: string } | null>(null)
   const unlocked = Boolean(vault.status?.unlocked)
 
   // 解锁后静默拉一次市场目录；锁定或离开页面时隐藏所有嵌入式子 Webview 防止遮挡主界面。
@@ -207,13 +209,14 @@ export default function ExtensionCenterPage() {
             items={[
               { id: "installed", label: t("extensionCenter.tabInstalled"), badge: updateCount },
               { id: "market", label: t("extensionCenter.tabMarket") },
+              { id: "runtime", label: t("extensionCenter.runtime.title") },
               { id: "diagnostics", label: t("extensionCenter.tabDiagnostics") },
             ]}
           />
         }
         actions={
           <div className="flex items-center gap-1.5">
-            {tab !== "diagnostics" && (
+            {tab !== "diagnostics" && tab !== "runtime" && (
               <Button
                 variant="outline"
                 size="sm"
@@ -250,7 +253,9 @@ export default function ExtensionCenterPage() {
         }
       />
 
-      {tab !== "diagnostics" && <CatalogToolbar filter={filter} count={count} total={total} />}
+      {tab !== "diagnostics" && tab !== "runtime" && (
+        <CatalogToolbar filter={filter} count={count} total={total} />
+      )}
       <PageBody>
         {busyIds.some((id) => id.includes("@")) && (
           <FloatingNotice dismissible={false}>
@@ -261,7 +266,7 @@ export default function ExtensionCenterPage() {
             </p>
           </FloatingNotice>
         )}
-        {tab !== "diagnostics" && filter.active && total > 0 && !count ? (
+        {tab !== "diagnostics" && tab !== "runtime" && filter.active && total > 0 && !count ? (
           <CatalogEmpty filter={filter} />
         ) : (
           <>
@@ -279,7 +284,7 @@ export default function ExtensionCenterPage() {
                 onRefresh={() => void refresh()}
                 onOpen={handleOpenInPanel}
                 onToggleEnabled={(item) => void toggleEnabled(item)}
-                onUpdate={(id, version) => void prepareInstall(id, version)}
+                onUpdate={(id, version) => setRequest({ id, version })}
                 onUninstall={setUninstallTarget}
               />
             )}
@@ -295,7 +300,15 @@ export default function ExtensionCenterPage() {
                 onUninstall={setUninstallTarget}
                 blocked={refreshing || Boolean(error) || busyIds.length > 0 || !!pendingPreview}
                 onRefresh={handleRefresh}
-                onInstall={(id, version) => void prepareInstall(id, version)}
+                onInstall={(id, version) => setRequest({ id, version })}
+              />
+            )}
+            {(tab === "runtime" || request) && (
+              <RuntimeManager
+                key={request?.id ?? "panel"}
+                request={request}
+                close={() => setRequest(null)}
+                proceed={prepareInstall}
               />
             )}
             {tab === "diagnostics" && <DiagnosticsPanel />}

@@ -1,0 +1,271 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog"
+import { manageRuntime } from "@/lib/tauri/commands/extension-center"
+import type { RuntimeAction, RuntimeReport, RuntimeRow } from "@/lib/tauri/types/extension-center"
+import { selectMetadata, useResolvedLocale } from "../lib/metadata"
+
+type Choice = { action: RuntimeAction; row: RuntimeRow }
+type Props = {
+  request: { id: string; version: string } | null
+  close: () => void
+  proceed: (id: string, version: string) => Promise<void>
+}
+function useEnvironments() {
+  const [report, set] = useState<RuntimeReport>()
+  const [busy, working] = useState(false)
+  const [error, fail] = useState("")
+  const lock = useRef(false)
+  const run = useCallback(async (action: RuntimeAction, ids: string[] = []) => {
+    if (lock.current) return
+    lock.current = true
+    working(true)
+    fail("")
+    try {
+      const result = await manageRuntime(action, ids)
+      set(result)
+      return result
+    } catch (e) {
+      fail(String((e as Error)?.message || e))
+    } finally {
+      lock.current = false
+      working(false)
+    }
+  }, [])
+  useEffect(() => {
+    void run("status")
+  }, [run])
+  return { report, busy, error, run }
+}
+export function RuntimeManager({ request, close, proceed }: Props) {
+  const { t } = useTranslation()
+  const locale = useResolvedLocale()
+  const label = (key: string) => t("extensionCenter.runtime." + key)
+  const { report, busy, error, run } = useEnvironments()
+  const [choice, choose] = useState<Choice>()
+  const [extras, select] = useState<string[]>([])
+  const plan = request ? report?.plugins[request.id] : undefined
+  const rows = report?.rows ?? []
+  const ids = plan ? [...plan.required, ...extras] : choice ? [choice.row.asset.id] : []
+  if (
+    ids.some((id) => ["services", "yt-dlp"].includes(id)) &&
+    !ids.includes("python") &&
+    choice?.action !== "remove"
+  )
+    ids.unshift("python")
+  const unsupported =
+    !!report &&
+    ((!!request && plan?.version !== request.version) ||
+      ids.some((id) => !rows.some((r) => r.asset.id === id)))
+  const needed = rows.filter((r) => ids.includes(r.asset.id) && (!r.ready || choice?.row === r))
+  const action = choice?.action ?? "install"
+  const size = (n: number) =>
+    new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(n / 1048576) + " MiB"
+  const total = needed.reduce((sum, r) => sum + (r.cached ? 0 : r.asset.bytes), 0)
+  const confirm = async () => {
+    if (busy || unsupported || !report) return
+    if (
+      needed.length &&
+      !(await run(
+        action,
+        needed.map((r) => r.asset.id),
+      ))
+    )
+      return
+    choose(undefined)
+    if (request) {
+      close()
+      await proceed(request.id, request.version)
+    }
+  }
+  const summary = (r: RuntimeRow) => (
+    <div className="min-w-0 flex-1 text-sm">
+      <strong>
+        {label(r.asset.id)} · {r.asset.version}
+      </strong>
+      <div className="text-muted-foreground text-xs">{label(r.asset.id + "Use")}</div>
+      <div className="text-xs break-words">
+        {label(r.ready ? "ready" : r.installed ? "broken" : r.cached ? "cached" : "missing")} ·{" "}
+        {size(r.ready ? r.size : r.asset.bytes)} {r.users.length > 0 && " · " + r.users.join(", ")}
+      </div>
+    </div>
+  )
+  const notice = (
+    <>
+      {busy && (
+        <p role="status" className="animate-pulse text-sm">
+          {label("working")}
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="text-destructive text-sm break-all">
+          {error}
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              choose(undefined)
+              void run("status")
+            }}
+          >
+            {label("refresh")}
+          </Button>
+        </div>
+      )}
+      {report && <p className="text-muted-foreground text-xs break-all">{report.root}</p>}
+    </>
+  )
+  return (
+    <>
+      {!request && (
+        <div className="h-full space-y-3 overflow-auto p-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-semibold">
+              {label("title")} · {size(rows.reduce((acc, r) => acc + r.size, 0))}
+            </h2>
+            <Button variant="outline" disabled={busy} onClick={() => void run("status")}>
+              {label("refresh")}
+            </Button>
+          </div>
+          <p className="text-muted-foreground text-sm">{label("help")}</p>
+          {notice}
+          {report && (
+            <details className="text-muted-foreground text-sm">
+              <summary>
+                {label("history")} · {label("cache")} {size(report.cacheBytes)}
+              </summary>
+              {report.history.map((e, i) => (
+                <p key={i}>
+                  {new Date(e.time * 1000).toLocaleString(locale)} · {label(e.action)} · {e.id}{" "}
+                  {e.version}
+                </p>
+              ))}
+              {!report.history.length && <p>{label("empty")}</p>}
+            </details>
+          )}
+          {rows.map((r) => (
+            <section
+              key={r.asset.id}
+              className="flex flex-wrap items-center gap-3 rounded-lg border p-3"
+            >
+              {summary(r)}
+              <details className="text-muted-foreground max-w-full text-xs break-all">
+                <summary>{label("source")}</summary>
+                {r.asset.source}
+                <br />
+                {r.asset.license}
+                <br />
+                {label("hash")} {r.asset.sha}
+              </details>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => choose({ row: r, action: r.installed ? "repair" : "install" })}
+              >
+                {label(r.installed ? "repair" : r.previous ? "upgrade" : "install")}
+              </Button>
+              {r.installed && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    busy ||
+                    !!r.users.length ||
+                    (r.asset.id === "python" &&
+                      rows.some((x) => x.installed && ["yt-dlp", "services"].includes(x.asset.id)))
+                  }
+                  onClick={() => choose({ row: r, action: "remove" })}
+                >
+                  {label("remove")}
+                </Button>
+              )}
+            </section>
+          ))}
+        </div>
+      )}
+      <Dialog
+        open={!!request || !!choice}
+        onOpenChange={(open) => {
+          if (!open && !busy) {
+            choose(undefined)
+            close()
+          }
+        }}
+      >
+        <DialogContent className="max-h-[85vh] overflow-auto">
+          <DialogTitle>
+            {label("title")} · {request?.id ?? choice?.row.asset.id}
+          </DialogTitle>
+          <DialogDescription>
+            {plan ? selectMetadata(locale, plan) : label("help")}
+          </DialogDescription>
+          {notice}
+          {unsupported ? (
+            <p role="alert">{label("unsupported")}</p>
+          ) : (
+            <>
+              {plan && plan.required.length === 0 && <p>{label("none")}</p>}
+              {rows
+                .filter((r) => ids.includes(r.asset.id) || plan?.optional.includes(r.asset.id))
+                .map((r) => (
+                  <div key={r.asset.id} className="flex items-center gap-2 rounded-lg border p-2">
+                    {plan?.optional.includes(r.asset.id) && (
+                      <label className="text-xs">
+                        <input
+                          type="checkbox"
+                          disabled={busy || r.ready}
+                          checked={r.ready || extras.includes(r.asset.id)}
+                          onChange={(e) =>
+                            select(
+                              e.target.checked
+                                ? [...extras, r.asset.id]
+                                : extras.filter((x) => x !== r.asset.id),
+                            )
+                          }
+                        />{" "}
+                        {label("optional")}
+                      </label>
+                    )}
+                    {summary(r)}
+                  </div>
+                ))}
+              {report && (
+                <p className="text-sm">
+                  {action === "remove"
+                    ? label("retire")
+                    : label("download") + " " + size(total) + " · " + label("scope")}
+                </p>
+              )}
+            </>
+          )}
+          <DialogFooter>
+            <Button
+              disabled={busy}
+              variant="outline"
+              onClick={() => {
+                choose(undefined)
+                close()
+              }}
+            >
+              {label("cancel")}
+            </Button>
+            <Button
+              disabled={busy || !report || unsupported || !!error}
+              onClick={() => void confirm()}
+            >
+              {label(request ? (needed.length ? "continue" : "next") : action)}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}

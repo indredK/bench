@@ -88,6 +88,8 @@ pub struct RegistryDisplay {
     // Nested in description for compatibility with clients that reject unknown version fields.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requirements: Option<RuntimeRequirements>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

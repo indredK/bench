@@ -12,6 +12,8 @@ import type {
   UpdateScanReport,
 } from "@/lib/tauri/types/app-manager"
 import type {
+  RuntimeReport,
+  RuntimeAction,
   EmbeddedBounds,
   ExtensionDiagnostics,
   ExtensionPipeMessage,
@@ -1053,6 +1055,9 @@ export const TAURI_COMMAND_CONTRACTS = {
     PrivateVaultStatus
   >()("ext_private_vault_change_pin"),
   // P4 market（宿主窗口专用，未进 ext 网关白名单）
+  ext_runtime: defineTauriCommand<{ action: RuntimeAction; ids: string[] }, RuntimeReport>()(
+    "ext_runtime",
+  ),
   ext_market_list: defineTauriCommand<undefined, MarketListing>()("ext_market_list"),
   ext_market_prepare: defineTauriCommand<
     { extensionId: string; version: string },
@@ -1485,6 +1490,7 @@ export const TAURI_COMMANDS = {
     privateVaultLock: commandName("ext_private_vault_lock"),
     privateVaultConfigure: commandName("ext_private_vault_configure"),
     privateVaultChangePin: commandName("ext_private_vault_change_pin"),
+    runtime: commandName("ext_runtime"),
     marketList: commandName("ext_market_list"),
     marketPrepare: commandName("ext_market_prepare"),
     marketCommit: commandName("ext_market_commit"),
@@ -1898,6 +1904,7 @@ export const TAURI_COMMAND_ARG_KEYS = {
     "clearUpdateToken",
   ],
   ext_private_vault_change_pin: ["currentPin", "newPin"],
+  ext_runtime: ["action", "ids"],
   ext_market_list: [],
   ext_market_prepare: ["extensionId", "version"],
   ext_market_commit: ["extensionId", "version", "requirementsAccepted"],
