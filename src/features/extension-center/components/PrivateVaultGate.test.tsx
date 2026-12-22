@@ -43,3 +43,31 @@ it("keeps organization and app credentials independent when clearing and saving"
   })
   await waitFor(() => expect(close).toHaveBeenCalledWith(false))
 })
+
+it("shows full registry paths and marks only the active custom source", () => {
+  const active = "https://example.com/one"
+  render(
+    <PrivateVaultSettingsDialog
+      open
+      status={{
+        unlocked: true,
+        hasToken: false,
+        hasUpdateToken: false,
+        hasCustomPin: false,
+        registrySource: "custom",
+        registryUrl: active,
+        registryUrls: [active, "https://example.com/two"],
+        privateRegistry: "https://example.com/private",
+      }}
+      busy={false}
+      onOpenChange={vi.fn()}
+      onSaveConfig={vi.fn()}
+      onChangePin={vi.fn()}
+    />,
+  )
+  expect(screen.getByText(active + "/registry.json").parentElement?.textContent).toContain("✓")
+  expect(
+    screen.getByText("https://example.com/two/registry.json").parentElement?.textContent,
+  ).not.toContain("✓")
+  expect(screen.getByText("https://example.com/private/registry.json")).toBeTruthy()
+})

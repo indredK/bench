@@ -52,6 +52,18 @@ struct PrivateVaultConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     registry_url: Option<String>,
     registry_source: Option<RegistrySource>,
+    #[serde(default)]
+    registry_urls: Vec<String>,
+}
+
+fn display_url(raw: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw).ok()?;
+    (parsed.scheme() == "https"
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none())
+    .then(|| raw.to_owned())
 }
 
 impl PrivateVaultConfig {
@@ -103,6 +115,9 @@ pub struct PrivateVaultStatus {
     pub has_update_token: bool,
     pub registry_url: Option<String>,
     pub registry_source: RegistrySource,
+    pub registry_urls: Vec<String>,
+    pub default_registry: Option<String>,
+    pub private_registry: Option<String>,
     pub has_custom_pin: bool,
 }
 
@@ -151,6 +166,7 @@ fn generate_default_config() -> PrivateVaultConfig {
         has_custom_pin: false,
         registry_url: None,
         registry_source: None,
+        registry_urls: vec![],
     }
 }
 
@@ -328,13 +344,31 @@ async fn build_status<R: Runtime>(
         unlocked,
         has_token,
         has_update_token: has_saved_token(update_service(app)).await.unwrap_or(false),
+        registry_urls: if unlocked {
+            cfg.registry_urls
+                .iter()
+                .filter_map(|s| display_url(s))
+                .take(20)
+                .collect()
+        } else {
+            vec![]
+        },
+        default_registry: if unlocked {
+            registry::registry_base_url()
+                .ok()
+                .and_then(|s| display_url(&s))
+        } else {
+            None
+        },
+        private_registry: unlocked
+            .then(|| format!("{}main", registry::OFFICIAL_PRIVATE_REGISTRY_PREFIX)),
         registry_source: if unlocked {
             cfg.source()
         } else {
             RegistrySource::Default
         },
         registry_url: if unlocked {
-            cfg.registry_url.clone()
+            cfg.registry_url.as_deref().and_then(display_url)
         } else {
             None
         },
@@ -426,14 +460,33 @@ pub async fn ext_private_vault_configure(
     let mut cfg = load_or_init_config(&app)?;
     let editing_url = registry_url.is_some();
     if let Some(raw_url) = registry_url {
-        let trimmed = raw_url.trim().trim_end_matches('/').to_string();
+        let trimmed = raw_url
+            .trim()
+            .trim_end_matches('/')
+            .trim_end_matches("/registry.json")
+            .trim_end_matches('/')
+            .to_string();
+        if let Some(old) = cfg.registry_url.as_deref().and_then(display_url) {
+            cfg.registry_urls.retain(|v| v != &old);
+            cfg.registry_urls.insert(0, old);
+        }
         if trimmed.is_empty() {
-            cfg.registry_url = None;
+            if let Some(old) = cfg.registry_url.take() {
+                cfg.registry_urls.retain(|v| v != &old);
+            }
         } else {
             registry::validate_download_url(&trimmed).map_err(|e| {
                 AppError::invalid_input(format!("Invalid private registry URL: {}", e.message))
             })?;
-            cfg.registry_url = Some(trimmed);
+            let clean = display_url(&trimmed).ok_or_else(|| {
+                AppError::invalid_input(
+                    "Use an HTTPS registry base without credentials, query or fragment",
+                )
+            })?;
+            cfg.registry_urls.retain(|v| v != &clean);
+            cfg.registry_urls.insert(0, clean.clone());
+            cfg.registry_urls.truncate(20);
+            cfg.registry_url = Some(clean);
         }
         if cfg.registry_url.is_none() && cfg.source() == RegistrySource::Custom {
             cfg.registry_source = Some(RegistrySource::Default);

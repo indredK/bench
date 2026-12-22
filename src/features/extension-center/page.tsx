@@ -173,6 +173,40 @@ export default function ExtensionCenterPage() {
   )
   const total = tab === "installed" ? items.length : (marketListing?.extensions.length ?? 0)
   const count = tab === "installed" ? visibleItems.length : extensions.length
+  const status = vault.status
+  const saved = [
+    ...new Set([
+      ...(status?.registryUrls ?? []),
+      ...(status?.registryUrl ? [status.registryUrl] : []),
+    ]),
+  ]
+  const activeSource =
+    status?.registrySource === "custom"
+      ? (status.registryUrl ?? "default")
+      : (status?.registrySource ?? "default")
+  const sources = [
+    {
+      key: "default",
+      url: status?.defaultRegistry,
+      label:
+        t("extensionCenter.vault.sourceDefault") +
+        " · " +
+        (status?.defaultRegistry
+          ?.replace(/^https:\/\/raw\.githubusercontent\.com\/[^/]+\//, "")
+          .replace(/\/main$/, "") ?? "plugin-market"),
+    },
+    {
+      key: "private",
+      url: status?.privateRegistry,
+      label: t("extensionCenter.vault.sourcePrivate") + " · plugin-market-private",
+    },
+    ...saved.map((url) => ({
+      key: url,
+      url,
+      label: url.replace(/^https:\/\/(raw\.githubusercontent\.com\/)?/, ""),
+    })),
+  ]
+  const sourceUrl = sources.find((s) => s.key === activeSource)?.url
   const sourceBusy =
     vault.busy || refreshing || !!busyIds.length || committing || !!pendingPreview || !!request
   const handleRefresh = () => {
@@ -282,26 +316,37 @@ export default function ExtensionCenterPage() {
           </div>
           <Select
             disabled={sourceBusy}
-            value={
-              vault.status?.registrySource ?? (vault.status?.registryUrl ? "custom" : "default")
-            }
+            value={activeSource}
             onValueChange={async (value) => {
-              if (sourceBusy || (value !== "private" && value !== "default" && value !== "custom"))
-                return
-              if (value === "custom" && !vault.status?.registryUrl) {
+              if (sourceBusy) return
+              if (value === "add") {
                 setVaultSettingsOpen(true)
                 return
               }
-              if (await vault.configure({ registrySource: value })) await refreshMarket(true)
+              const config =
+                value === "private" || value === "default"
+                  ? { registrySource: value as "private" | "default" }
+                  : saved.includes(value)
+                    ? { registrySource: "custom" as const, registryUrl: value }
+                    : null
+              if (config && (await vault.configure(config))) await refreshMarket(true)
             }}
           >
-            <SelectTrigger size="sm" aria-label={t("extensionCenter.vault.source")}>
+            <SelectTrigger
+              title={sourceUrl ?? undefined}
+              size="sm"
+              className="max-w-[15rem] [&>span]:truncate"
+              aria-label={t("extensionCenter.vault.source")}
+            >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="default">{t("extensionCenter.vault.sourceDefault")}</SelectItem>
-              <SelectItem value="private">{t("extensionCenter.vault.sourcePrivate")}</SelectItem>
-              <SelectItem value="custom">{t("extensionCenter.vault.sourceCustom")}</SelectItem>
+            <SelectContent className="max-w-[75vw]">
+              {sources.map(({ key, url, label }) => (
+                <SelectItem key={key} value={key} title={url ?? undefined} textValue={label}>
+                  <span className="block max-w-[55vw] truncate">{label}</span>
+                </SelectItem>
+              ))}
+              <SelectItem value="add">{t("extensionCenter.vault.manageSources")}</SelectItem>
             </SelectContent>
           </Select>
         </div>

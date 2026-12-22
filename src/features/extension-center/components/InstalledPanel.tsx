@@ -87,7 +87,7 @@ export function InstalledPanel({
   }
 
   return (
-    <div className="@container overflow-x-auto rounded-lg border">
+    <div className="@container max-h-full overflow-auto rounded-lg border">
       {error && (
         <FloatingNotice>
           <p role="alert" className="text-destructive text-xs">
@@ -99,7 +99,7 @@ export function InstalledPanel({
         </FloatingNotice>
       )}
       <div
-        className={`bg-muted/50 text-muted-foreground grid ${GRID} items-center gap-2 px-3 py-2 text-xs font-medium`}
+        className={`bg-muted text-muted-foreground sticky top-0 z-10 grid ${GRID} items-center gap-2 px-3 py-2 text-xs font-medium`}
       >
         <span>{t("extensionCenter.name")}</span>
         <span>{t("extensionCenter.version")}</span>
