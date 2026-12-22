@@ -116,16 +116,7 @@ pub async fn set_autohide_menu_bar_state(mode: String) -> AppResult<()> {
              end tell",
             autohide
         );
-        let output = std::process::Command::new("osascript")
-            .args(["-e", &script])
-            .output()
-            .map_err(|e| AppError::internal(format!("osascript: {e}")))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(AppError::internal(format!(
-                "System Events failed: {stderr}"
-            )));
-        }
+        run_cmd_err("/usr/bin/osascript", &["-e", &script])?;
 
         defaults_write(
             "com.apple.controlcenter",

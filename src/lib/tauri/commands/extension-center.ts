@@ -60,6 +60,7 @@ export function lockPrivateVault(): Promise<PrivateVaultStatus> {
 
 export function configurePrivateVault(params: {
   registryUrl?: string
+  registrySource?: PrivateVaultStatus["registrySource"]
   token?: string
   clearTokenFlag?: boolean
   updateToken?: string

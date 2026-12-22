@@ -26,7 +26,6 @@ export default function IntegrationsPage() {
     <PageShell>
       <PageHeader
         title={t("integrations.title")}
-        subtitle={t("integrations.subtitle")}
         actions={
           <Button
             variant="outline"

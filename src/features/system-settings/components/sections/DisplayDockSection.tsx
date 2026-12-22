@@ -37,7 +37,11 @@ export function DisplayDockSection({ className }: DisplayDockSectionProps) {
   const section = useSettingsSectionLoader("display-dock", refresh)
 
   return (
-    <SettingGroup title={t("systemSettings.display.title")} className={className}>
+    <SettingGroup
+      title={t("systemSettings.display.title")}
+      onTitleClick={systemSettingsUseCases.openDesktopSettings}
+      className={className}
+    >
       {section.status === "error" ? (
         <SettingsSectionState
           status="error"

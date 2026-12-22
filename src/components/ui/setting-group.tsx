@@ -22,15 +22,19 @@ export function SettingGroup({
 }: SettingGroupProps) {
   return (
     <div className={cn("space-y-1", className)}>
-      <h3
-        className={cn(
-          "text-muted-foreground mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wider uppercase",
-          onTitleClick && "hover:text-foreground cursor-pointer transition-colors",
+      <h3 className="text-muted-foreground mb-2 text-xs font-semibold tracking-wider uppercase">
+        {onTitleClick ? (
+          <button
+            type="button"
+            className="hover:text-foreground flex items-center gap-1.5"
+            onClick={onTitleClick}
+          >
+            {title}
+            <ExternalLink size={13} />
+          </button>
+        ) : (
+          title
         )}
-        onClick={onTitleClick}
-      >
-        {title}
-        {onTitleClick && <ExternalLink size={11} />}
       </h3>
       <div className={cn("bg-card space-y-0 rounded-lg border p-3", contentClassName)}>
         {children}

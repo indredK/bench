@@ -53,6 +53,9 @@ macro_rules! app_invoke_handler {
             $crate::system_settings::system_pane_registry::open_lock_screen_settings,
             $crate::system_settings::system_pane_registry::open_login_items_settings,
             $crate::system_settings::system_pane_registry::open_network_settings,
+            $crate::system_settings::system_pane_registry::open_sharing_settings,
+            $crate::system_settings::system_pane_registry::open_airdrop_settings,
+            $crate::system_settings::system_pane_registry::open_screenshot_settings,
             $crate::system_settings::system_pane_registry::open_privacy_security_settings,
             // system settings - quick actions
             $crate::system_settings::quick_actions::lock_screen,

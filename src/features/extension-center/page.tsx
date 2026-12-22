@@ -7,10 +7,26 @@ import { FloatingNotice } from "@/components/common/FloatingNotice"
  */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { KeyRound, Loader2, Lock, RefreshCw } from "lucide-react"
+import {
+  Store,
+  PackageCheck,
+  Cpu,
+  Activity,
+  KeyRound,
+  Loader2,
+  Lock,
+  RefreshCw,
+} from "lucide-react"
 
 import { DestructiveConfirmDialog } from "@/components/common/DestructiveConfirmDialog"
 import { PageBody, PageHeader, PageShell, PageTabs } from "@/components/layout/PageHeader"
+import {
+  Select,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+  SelectValue,
+} from "@/components/ui/select"
 import { Button } from "@/components/ui/button"
 import { useExtensionCenterController } from "@/features/extension-center/hooks/useExtensionCenterController"
 import { useMarketController } from "@/features/extension-center/hooks/useMarketController"
@@ -64,7 +80,7 @@ export default function ExtensionCenterPage() {
   // 解锁后静默拉一次市场目录；锁定或离开页面时隐藏所有嵌入式子 Webview 防止遮挡主界面。
   useEffect(() => {
     if (unlocked) {
-      void refreshMarket()
+      void refreshMarket(true)
     } else {
       setActiveEmbeddedId(null)
       void hideAllEmbeddedExtensions()
@@ -157,6 +173,8 @@ export default function ExtensionCenterPage() {
   )
   const total = tab === "installed" ? items.length : (marketListing?.extensions.length ?? 0)
   const count = tab === "installed" ? visibleItems.length : extensions.length
+  const sourceBusy =
+    vault.busy || refreshing || !!busyIds.length || committing || !!pendingPreview || !!request
   const handleRefresh = () => {
     void refresh()
     void refreshMarket()
@@ -200,17 +218,21 @@ export default function ExtensionCenterPage() {
     <PageShell>
       <PageHeader
         title={t("extensionCenter.title")}
-        subtitle={t("extensionCenter.subtitle")}
         nav={
           <PageTabs
             ariaLabel={t("extensionCenter.title")}
             value={tab}
             onChange={setTab}
             items={[
-              { id: "installed", label: t("extensionCenter.tabInstalled"), badge: updateCount },
-              { id: "market", label: t("extensionCenter.tabMarket") },
-              { id: "runtime", label: t("extensionCenter.runtime.title") },
-              { id: "diagnostics", label: t("extensionCenter.tabDiagnostics") },
+              {
+                id: "installed",
+                icon: <PackageCheck />,
+                label: t("extensionCenter.tabInstalled"),
+                badge: updateCount,
+              },
+              { id: "market", icon: <Store />, label: t("extensionCenter.tabMarket") },
+              { id: "runtime", icon: <Cpu />, label: t("extensionCenter.runtime.title") },
+              { id: "diagnostics", icon: <Activity />, label: t("extensionCenter.tabDiagnostics") },
             ]}
           />
         }
@@ -235,7 +257,7 @@ export default function ExtensionCenterPage() {
               variant="outline"
               size="sm"
               onClick={() => setVaultSettingsOpen(true)}
-              disabled={vault.busy}
+              disabled={sourceBusy}
             >
               <KeyRound size={14} />
               {t("extensionCenter.vault.settings")}
@@ -254,7 +276,35 @@ export default function ExtensionCenterPage() {
       />
 
       {tab !== "diagnostics" && tab !== "runtime" && (
-        <CatalogToolbar filter={filter} count={count} total={total} />
+        <div className="flex shrink-0 items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <CatalogToolbar filter={filter} count={count} total={total} />
+          </div>
+          <Select
+            disabled={sourceBusy}
+            value={
+              vault.status?.registrySource ?? (vault.status?.registryUrl ? "custom" : "default")
+            }
+            onValueChange={async (value) => {
+              if (sourceBusy || (value !== "private" && value !== "default" && value !== "custom"))
+                return
+              if (value === "custom" && !vault.status?.registryUrl) {
+                setVaultSettingsOpen(true)
+                return
+              }
+              if (await vault.configure({ registrySource: value })) await refreshMarket(true)
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={t("extensionCenter.vault.source")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="default">{t("extensionCenter.vault.sourceDefault")}</SelectItem>
+              <SelectItem value="private">{t("extensionCenter.vault.sourcePrivate")}</SelectItem>
+              <SelectItem value="custom">{t("extensionCenter.vault.sourceCustom")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
       )}
       <PageBody>
         {busyIds.some((id) => id.includes("@")) && (
@@ -274,7 +324,7 @@ export default function ExtensionCenterPage() {
               <InstalledPanel
                 items={visibleItems}
                 loading={loading}
-                marketLoading={marketLoading}
+                marketLoading={marketLoading || vault.busy}
                 error={error}
                 busyIds={busyIds}
                 updates={updates}
@@ -298,7 +348,13 @@ export default function ExtensionCenterPage() {
                 installed={items}
                 onOpen={handleOpenInPanel}
                 onUninstall={setUninstallTarget}
-                blocked={refreshing || Boolean(error) || busyIds.length > 0 || !!pendingPreview}
+                blocked={
+                  vault.busy ||
+                  refreshing ||
+                  Boolean(error) ||
+                  busyIds.length > 0 ||
+                  !!pendingPreview
+                }
                 onRefresh={handleRefresh}
                 onInstall={(id, version) => setRequest({ id, version })}
               />
@@ -323,8 +379,12 @@ export default function ExtensionCenterPage() {
           busy={vault.busy}
           onOpenChange={setVaultSettingsOpen}
           onSaveConfig={async (params) => {
-            const ok = await vault.configure(params)
-            if (ok) void refreshMarket()
+            const changed =
+              params.registryUrl?.trim() && params.registryUrl.trim() !== vault.status?.registryUrl
+            const ok = await vault.configure(
+              changed ? { ...params, registrySource: "custom" } : params,
+            )
+            if (ok) void refreshMarket(true)
             return ok
           }}
           onChangePin={vault.changePin}

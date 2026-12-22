@@ -2,13 +2,11 @@
  * SettingToggle / 设置开关: reusable toggle component; 通用开关组件.
  */
 import { Switch } from "@/components/ui/switch"
-import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { CircleOff, CirclePower, ExternalLink } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import { cn } from "@/lib/utils"
 
 interface SettingToggleProps {
   label: string
@@ -32,20 +30,18 @@ export function SettingToggle({
   return (
     <div className="flex items-center justify-between py-2">
       <div className="flex-1">
-        <div
-          className={cn("flex items-center gap-1.5", onOpenSettings && "cursor-pointer")}
-          onClick={onOpenSettings}
-        >
-          <Label className="hover:text-foreground text-sm font-medium transition-colors">
+        {onOpenSettings ? (
+          <button
+            type="button"
+            className="hover:text-primary flex items-center gap-1.5 text-sm font-medium"
+            onClick={onOpenSettings}
+          >
             {label}
-          </Label>
-          {onOpenSettings && (
-            <ExternalLink
-              size={12}
-              className="text-muted-foreground hover:text-foreground transition-colors"
-            />
-          )}
-        </div>
+            <ExternalLink size={12} />
+          </button>
+        ) : (
+          <span className="text-sm font-medium">{label}</span>
+        )}
         {description && <p className="text-muted-foreground mt-0.5 text-xs">{description}</p>}
       </div>
       {checked === null && !loading ? (

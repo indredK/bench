@@ -4,6 +4,25 @@
 import { canUseDesktopFeatures } from "@/platform/capabilities"
 import { systemSettingsRepository } from "./system-settings.repository"
 
+import { toast } from "sonner"
+import i18n from "@/i18n/config"
+import { getErrorMessage } from "@/lib/tauri/errors"
+
+function paneAction(open: () => Promise<void>) {
+  let pending = false
+  return async () => {
+    if (pending) return
+    pending = true
+    try {
+      await open()
+    } catch (error) {
+      toast.error(i18n.t("systemSettings.toasts.error", { error: getErrorMessage(error) }))
+    } finally {
+      pending = false
+    }
+  }
+}
+
 export const systemSettingsUseCases = {
   isAvailable() {
     return canUseDesktopFeatures()
@@ -72,15 +91,18 @@ export const systemSettingsUseCases = {
   setDefaultBrowser: systemSettingsRepository.setDefaultBrowser,
 
   // Semantic pane commands
-  openBatterySettings: systemSettingsRepository.openBatterySettings,
-  openControlCenterSettings: systemSettingsRepository.openControlCenterSettings,
-  openDesktopSettings: systemSettingsRepository.openDesktopSettings,
-  openKeyboardSettings: systemSettingsRepository.openKeyboardSettings,
-  openLocalizationSettings: systemSettingsRepository.openLocalizationSettings,
-  openLockScreenSettings: systemSettingsRepository.openLockScreenSettings,
-  openLoginItemsSettings: systemSettingsRepository.openLoginItemsSettings,
-  openNetworkSettings: systemSettingsRepository.openNetworkSettings,
-  openPrivacySecuritySettings: systemSettingsRepository.openPrivacySecuritySettings,
+  openBatterySettings: paneAction(systemSettingsRepository.openBatterySettings),
+  openControlCenterSettings: paneAction(systemSettingsRepository.openControlCenterSettings),
+  openDesktopSettings: paneAction(systemSettingsRepository.openDesktopSettings),
+  openKeyboardSettings: paneAction(systemSettingsRepository.openKeyboardSettings),
+  openLocalizationSettings: paneAction(systemSettingsRepository.openLocalizationSettings),
+  openLockScreenSettings: paneAction(systemSettingsRepository.openLockScreenSettings),
+  openLoginItemsSettings: paneAction(systemSettingsRepository.openLoginItemsSettings),
+  openNetworkSettings: paneAction(systemSettingsRepository.openNetworkSettings),
+  openSharingSettings: paneAction(systemSettingsRepository.openSharingSettings),
+  openAirdropSettings: paneAction(systemSettingsRepository.openAirdropSettings),
+  openScreenshotSettings: paneAction(systemSettingsRepository.openScreenshotSettings),
+  openPrivacySecuritySettings: paneAction(systemSettingsRepository.openPrivacySecuritySettings),
   // Privacy
   resetTccPermission: systemSettingsRepository.resetTccPermission,
 

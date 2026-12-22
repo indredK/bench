@@ -538,7 +538,6 @@ export default function DevToolbox(_props: DevToolboxProps) {
     <PageShell>
       <PageHeader
         title={t("devToolbox.title")}
-        subtitle={t("devToolbox.subtitle")}
         nav={
           <PageTabs
             ariaLabel={t("devToolbox.title")}

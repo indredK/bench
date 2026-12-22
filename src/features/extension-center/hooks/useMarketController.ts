@@ -4,7 +4,7 @@
  * 信任披露（A4-1）：install 分两段 —— `prepare` 下载并完成全部安全校验，
  * 弹窗展示 ACL 权限；用户确认后 `commit` 原子落位。
  */
-import { useCallback, useRef } from "react"
+import { useCallback } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
@@ -17,6 +17,9 @@ import {
 import { parseCommandError, translateError } from "@/lib/tauri/errors"
 
 import { useExtensionCenterStore } from "../store"
+
+// The store outlives the page. A response from a previous mount must never replace a newer catalog.
+let latestRequest = 0
 
 export function useMarketController() {
   const { t } = useTranslation()
@@ -33,22 +36,25 @@ export function useMarketController() {
   const setCommitting = useExtensionCenterStore((s) => s.setCommitting)
   const setBusy = useExtensionCenterStore((s) => s.setBusy)
   const setItems = useExtensionCenterStore((s) => s.setItems)
-  const requestId = useRef(0)
 
-  const refreshMarket = useCallback(async () => {
-    // Saving credentials can supersede an outstanding anonymous request.
-    const id = ++requestId.current
-    setMarketLoading(true)
-    setMarketError(null)
-    try {
-      const listing = await listMarketExtensions()
-      if (requestId.current === id) setMarketListing(listing)
-    } catch (rawError) {
-      if (requestId.current === id) setMarketError(parseCommandError(rawError))
-    } finally {
-      if (requestId.current === id) setMarketLoading(false)
-    }
-  }, [setMarketError, setMarketListing, setMarketLoading])
+  const refreshMarket = useCallback(
+    async (reset = false) => {
+      if (reset) setMarketListing(null)
+      // Saving credentials can supersede an outstanding anonymous request.
+      const id = ++latestRequest
+      setMarketLoading(true)
+      setMarketError(null)
+      try {
+        const listing = await listMarketExtensions()
+        if (latestRequest === id) setMarketListing(listing)
+      } catch (rawError) {
+        if (latestRequest === id) setMarketError(parseCommandError(rawError))
+      } finally {
+        if (latestRequest === id) setMarketLoading(false)
+      }
+    },
+    [setMarketError, setMarketListing, setMarketLoading],
+  )
 
   /** prepare：下载 + 全量校验，成功后弹信任披露。 */
   const prepareInstall = useCallback(

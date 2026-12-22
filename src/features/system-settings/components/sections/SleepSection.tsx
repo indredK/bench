@@ -21,7 +21,10 @@ export function SleepSection() {
   const section = useSettingsSectionLoader("sleep", refresh)
 
   return (
-    <SettingGroup title={t("systemSettings.sleep.title")}>
+    <SettingGroup
+      title={t("systemSettings.sleep.title")}
+      onTitleClick={systemSettingsUseCases.openBatterySettings}
+    >
       {section.status === "error" ? (
         <SettingsSectionState
           status="error"
@@ -36,6 +39,7 @@ export function SleepSection() {
           description={t("systemSettings.sleep.preventSleepDesc")}
           checked={sleepState?.enabled ?? false}
           loading={section.status === "loading" || applyingKeys.has("sleep.preventSleep")}
+          onOpenSettings={systemSettingsUseCases.openBatterySettings}
           onCheckedChange={async (v) => {
             await run("sleep.preventSleep", async () => {
               const state = await systemSettingsUseCases.toggleSleepInhibitor(

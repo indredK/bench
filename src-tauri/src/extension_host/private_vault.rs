@@ -33,6 +33,14 @@ const MAX_FAILED_ATTEMPTS: u32 = 5;
 const LOCKOUT_DURATION: Duration = Duration::from_secs(30);
 
 /// 落盘配置（不含明文 PIN、不含 PAT）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RegistrySource {
+    Default,
+    Private,
+    Custom,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PrivateVaultConfig {
@@ -43,6 +51,33 @@ struct PrivateVaultConfig {
     has_custom_pin: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     registry_url: Option<String>,
+    registry_source: Option<RegistrySource>,
+}
+
+impl PrivateVaultConfig {
+    fn source(&self) -> RegistrySource {
+        self.registry_source
+            .unwrap_or(if self.registry_url.is_some() {
+                RegistrySource::Custom
+            } else {
+                RegistrySource::Default
+            })
+    }
+
+    fn active_url(&self) -> AppResult<Option<String>> {
+        match self.source() {
+            RegistrySource::Default => Ok(None),
+            RegistrySource::Private => Ok(Some(format!(
+                "{}main",
+                registry::OFFICIAL_PRIVATE_REGISTRY_PREFIX
+            ))),
+            RegistrySource::Custom => self
+                .registry_url
+                .clone()
+                .map(Some)
+                .ok_or_else(|| AppError::invalid_input("Missing custom registry URL")),
+        }
+    }
 }
 
 /// 运行时解锁状态（仅驻留内存，应用重启自动重新锁定）。
@@ -67,6 +102,7 @@ pub struct PrivateVaultStatus {
     pub has_token: bool,
     pub has_update_token: bool,
     pub registry_url: Option<String>,
+    pub registry_source: RegistrySource,
     pub has_custom_pin: bool,
 }
 
@@ -114,6 +150,7 @@ fn generate_default_config() -> PrivateVaultConfig {
         pin_hash_hex,
         has_custom_pin: false,
         registry_url: None,
+        registry_source: None,
     }
 }
 
@@ -253,7 +290,7 @@ pub async fn resolve_active_market_credentials<R: Runtime>(
     }
     let cfg = load_or_init_config(app)?;
     let token = read_saved_github_pat(app).await.unwrap_or_default();
-    Ok((cfg.registry_url, token))
+    Ok((cfg.active_url()?, token))
 }
 
 /// 读取系统钥匙串中已保存的 GitHub PAT（组织市场专用）。
@@ -291,6 +328,11 @@ async fn build_status<R: Runtime>(
         unlocked,
         has_token,
         has_update_token: has_saved_token(update_service(app)).await.unwrap_or(false),
+        registry_source: if unlocked {
+            cfg.source()
+        } else {
+            RegistrySource::Default
+        },
         registry_url: if unlocked {
             cfg.registry_url.clone()
         } else {
@@ -369,6 +411,7 @@ pub async fn ext_private_vault_lock(app: AppHandle) -> AppResult<PrivateVaultSta
 pub async fn ext_private_vault_configure(
     app: AppHandle,
     registry_url: Option<String>,
+    registry_source: Option<RegistrySource>,
     token: Option<String>,
     clear_token_flag: Option<bool>,
     update_token: Option<String>,
@@ -381,6 +424,7 @@ pub async fn ext_private_vault_configure(
         ));
     }
     let mut cfg = load_or_init_config(&app)?;
+    let editing_url = registry_url.is_some();
     if let Some(raw_url) = registry_url {
         let trimmed = raw_url.trim().trim_end_matches('/').to_string();
         if trimmed.is_empty() {
@@ -391,7 +435,15 @@ pub async fn ext_private_vault_configure(
             })?;
             cfg.registry_url = Some(trimmed);
         }
-        save_config(&app, &cfg)?;
+        if cfg.registry_url.is_none() && cfg.source() == RegistrySource::Custom {
+            cfg.registry_source = Some(RegistrySource::Default);
+        }
+    }
+    if editing_url || registry_source.is_some() {
+        if registry_source.is_some() {
+            cfg.registry_source = registry_source;
+        }
+        cfg.active_url()?;
     }
 
     let app_id = app.config().identifier.clone();
@@ -407,6 +459,10 @@ pub async fn ext_private_vault_configure(
         clear_token(update_service(&app)).await?;
     } else if let Some(value) = update_token.filter(|v| !v.trim().is_empty()) {
         save_token(update_service(&app), value).await?;
+    }
+    // A failed Keychain write must not silently switch the active registry.
+    if editing_url || registry_source.is_some() {
+        save_config(&app, &cfg)?;
     }
     build_status(&app, &cfg).await
 }
@@ -467,5 +523,25 @@ mod tests {
         assert!(verify_with_default(&cfg, "1111", None).unwrap());
         assert!(!verify_with_default(&cfg, "0000", None).unwrap());
         assert!(!verify_with_default(&cfg, "1112", None).unwrap());
+    }
+
+    #[test]
+    fn registry_switch_preserves_legacy_custom_url() {
+        let mut cfg = generate_default_config();
+        assert_eq!(cfg.active_url().unwrap(), None);
+        cfg.registry_url = Some("https://example.org/catalog".into());
+        assert_eq!(cfg.source(), RegistrySource::Custom);
+        cfg.registry_source = Some(RegistrySource::Private);
+        assert!(cfg
+            .active_url()
+            .unwrap()
+            .unwrap()
+            .ends_with("/plugin-market-private/main"));
+        cfg.registry_source = Some(RegistrySource::Default);
+        assert_eq!(cfg.active_url().unwrap(), None);
+        cfg.registry_source = Some(RegistrySource::Custom);
+        assert_eq!(cfg.active_url().unwrap(), cfg.registry_url);
+        cfg.registry_url = None;
+        assert!(cfg.active_url().is_err());
     }
 }

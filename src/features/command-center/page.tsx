@@ -8,7 +8,7 @@ import { CatalogToolbar, CatalogEmpty, useCatalogFilter } from "@/components/com
  */
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { Download, Loader2, Plus, RefreshCw, Terminal, Upload } from "lucide-react"
+import { Store, Download, Loader2, Plus, RefreshCw, Terminal, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { DestructiveConfirmDialog } from "@/components/common/DestructiveConfirmDialog"
 import { Button } from "@/components/ui/button"
@@ -216,16 +216,16 @@ export default function CommandCenter({ feature }: { feature?: FeatureDescriptor
       <PageShell>
         <PageHeader
           title={t("commandCenter.title")}
-          subtitle={t("commandCenter.subtitle")}
           nav={
             <PageTabs
               ariaLabel={t("commandCenter.title")}
               value={tab}
               onChange={setTab}
               items={[
-                { id: "mine", label: t("commandCenter.tabMine") },
+                { id: "mine", icon: <Terminal />, label: t("commandCenter.tabMine") },
                 {
                   id: "market",
+                  icon: <Store />,
                   label: t("commandCenter.tabMarket"),
                   badge: market.upgradableCount,
                 },
