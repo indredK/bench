@@ -176,7 +176,7 @@ jobs:
       # D-027：测试运行器 cargo-nextest（进程级并行 + retries 治 flaky），
       # 与本地 `pnpm run test:be` 同源（src-tauri/.config/nextest.toml）。
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.152
 
