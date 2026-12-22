@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.50.0](https://github.com/indredK/bench/compare/v1.49.2...v1.50.0) (2026-12-22)
+
+
+### Features
+
+* **desktop:** unify navigation, route macOS settings and switch plugin registries ([c25500a](https://github.com/indredK/bench/commit/c25500ab0b4cf9a8fa0b4e0ae2fbb4c1b3f91c40))
+* **desktop:** 统一页内导航、适配 macOS 设置并支持切换插件源 ([4dd4d16](https://github.com/indredK/bench/commit/4dd4d16ce347881813e8e82a9d5de77d3b6172a1))
+
 ## [1.49.2](https://github.com/indredK/bench/compare/v1.49.1...v1.49.2) (2026-12-21)
 
 
