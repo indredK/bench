@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.51.0](https://github.com/indredK/bench/compare/v1.50.0...v1.51.0) (2026-12-22)
+
+
+### Features
+
+* **plugins:** show runtime download progress and switch private sources ([c54e0d5](https://github.com/indredK/bench/commit/c54e0d5f05c7e5701a9586daf4640e5ef6cd9c2e))
+* **plugins:** show runtime transfer progress and switch saved private sources ([0dc02dd](https://github.com/indredK/bench/commit/0dc02dd4dcb1f6b8d0b9b44c13fe257c3b0fa13b))
+
 ## [1.50.0](https://github.com/indredK/bench/compare/v1.49.2...v1.50.0) (2026-12-22)
 
 
