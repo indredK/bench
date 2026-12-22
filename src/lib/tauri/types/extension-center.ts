@@ -109,6 +109,9 @@ export interface PrivateVaultStatus {
   hasToken: boolean
   hasUpdateToken: boolean
   registrySource?: "default" | "private" | "custom"
+  registryUrls?: string[]
+  defaultRegistry?: string | null
+  privateRegistry?: string | null
   registryUrl: string | null
   hasCustomPin: boolean
 }

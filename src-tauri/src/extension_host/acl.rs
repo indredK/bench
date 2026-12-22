@@ -35,7 +35,7 @@ pub const EXTENSION_ALLOWED_COMMANDS: &[&str] = &[
     "ext_service_start",
     "ext_service_stop",
     "ext_service_status",
-    // 插件按自身签名运行计划安装可选运行时资产（仅 optional 列表内）
+    // 插件按自身签名运行计划补齐缺失的必需资产或安装指定可选资产
     "ext_runtime_install",
     // 插件间数据管道总线
     "ext_pipe_send",

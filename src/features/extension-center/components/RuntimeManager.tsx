@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { listenToPlatformEvent } from "@/platform/events"
+import { Loader2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -12,6 +14,12 @@ import { manageRuntime } from "@/lib/tauri/commands/extension-center"
 import type { RuntimeAction, RuntimeReport, RuntimeRow } from "@/lib/tauri/types/extension-center"
 import { selectMetadata, useResolvedLocale } from "../lib/metadata"
 
+type Transfer = {
+  id: string
+  stage: "check" | "download" | "verify" | "activate"
+  received: number
+  total: number
+}
 type Choice = { action: RuntimeAction; row: RuntimeRow }
 type Props = {
   request: { id: string; version: string } | null
@@ -22,19 +30,29 @@ function useEnvironments() {
   const [report, set] = useState<RuntimeReport>()
   const [busy, working] = useState(false)
   const [error, fail] = useState("")
+  const [transfer, setTransfer] = useState<Transfer>()
   const lock = useRef(false)
   const run = useCallback(async (action: RuntimeAction, ids: string[] = []) => {
     if (lock.current) return
     lock.current = true
     working(true)
     fail("")
+    setTransfer(undefined)
+    let off: (() => void) | undefined
+    let live = true
     try {
+      if (ids.length && action !== "remove")
+        off = await listenToPlatformEvent<Transfer>("bench-runtime-progress", ({ payload }) => {
+          if (live && ids.includes(payload.id)) setTransfer(payload)
+        })
       const result = await manageRuntime(action, ids)
       set(result)
       return result
     } catch (e) {
       fail(String((e as Error)?.message || e))
     } finally {
+      live = false
+      off?.()
       lock.current = false
       working(false)
     }
@@ -42,13 +60,13 @@ function useEnvironments() {
   useEffect(() => {
     void run("status")
   }, [run])
-  return { report, busy, error, run }
+  return { report, busy, error, run, transfer }
 }
 export function RuntimeManager({ request, close, proceed }: Props) {
   const { t } = useTranslation()
   const locale = useResolvedLocale()
   const label = (key: string) => t("extensionCenter.runtime." + key)
-  const { report, busy, error, run } = useEnvironments()
+  const { report, busy, error, run, transfer } = useEnvironments()
   const [choice, choose] = useState<Choice>()
   const [extras, select] = useState<string[]>([])
   const plan = request ? report?.plugins[request.id] : undefined
@@ -100,9 +118,33 @@ export function RuntimeManager({ request, close, proceed }: Props) {
   const notice = (
     <>
       {busy && (
-        <p role="status" className="animate-pulse text-sm">
-          {label("working")}
-        </p>
+        <div role="status" className="space-y-1.5 text-xs">
+          <div className="flex items-center gap-2">
+            <Loader2 size={14} className="animate-spin" />
+            {transfer ? (
+              <>
+                {needed.findIndex((r) => r.asset.id === transfer.id) + 1}/{needed.length} ·{" "}
+                {label(transfer.id)} · {label("phase" + transfer.stage)}
+                {transfer.stage === "download" && transfer.total > 0 && (
+                  <span className="ml-auto tabular-nums">
+                    {size(transfer.received)} / {size(transfer.total)} ·{" "}
+                    {Math.floor((transfer.received * 100) / transfer.total)}%
+                  </span>
+                )}
+              </>
+            ) : (
+              label("working")
+            )}
+          </div>
+          <progress
+            aria-label={label("title")}
+            className="accent-primary block h-2 w-full"
+            max={transfer?.total || 1}
+            value={
+              transfer?.stage === "download" && transfer.total > 0 ? transfer.received : undefined
+            }
+          />
+        </div>
       )}
       {error && (
         <div role="alert" className="text-destructive text-sm break-all">
@@ -119,28 +161,35 @@ export function RuntimeManager({ request, close, proceed }: Props) {
           </Button>
         </div>
       )}
-      {report && <p className="text-muted-foreground text-xs break-all">{report.root}</p>}
     </>
   )
   return (
     <>
       {!request && (
-        <div className="h-full space-y-3 overflow-auto p-3">
+        <div className="h-full space-y-2 overflow-auto pr-1">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="font-semibold">
+            <h2 className="text-sm font-semibold">
               {label("title")} · {size(rows.reduce((acc, r) => acc + r.size, 0))}
             </h2>
-            <Button variant="outline" disabled={busy} onClick={() => void run("status")}>
+            <Button
+              className="ml-auto"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void run("status")}
+            >
+              <RefreshCw size={13} className={busy ? "animate-spin" : ""} />
               {label("refresh")}
             </Button>
           </div>
-          <p className="text-muted-foreground text-sm">{label("help")}</p>
-          {notice}
+          {!choice && notice}
           {report && (
-            <details className="text-muted-foreground text-sm">
-              <summary>
+            <details className="text-muted-foreground text-xs">
+              <summary className="cursor-pointer">
                 {label("history")} · {label("cache")} {size(report.cacheBytes)}
               </summary>
+              <p className="mt-2">{label("help")}</p>
+              <p className="mb-2 break-all select-text">{report.root}</p>
               {report.history.map((e, i) => (
                 <p key={i}>
                   {new Date(e.time * 1000).toLocaleString(locale)} · {label(e.action)} · {e.id}{" "}
@@ -153,7 +202,7 @@ export function RuntimeManager({ request, close, proceed }: Props) {
           {rows.map((r) => (
             <section
               key={r.asset.id}
-              className="flex flex-wrap items-center gap-3 rounded-lg border p-3"
+              className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2"
             >
               {summary(r)}
               <details className="text-muted-foreground max-w-full text-xs break-all">
@@ -211,6 +260,9 @@ export function RuntimeManager({ request, close, proceed }: Props) {
           <DialogDescription>
             {plan ? selectMetadata(locale, plan) : label("help")}
           </DialogDescription>
+          {action !== "remove" && needed.length > 0 && (
+            <p className="text-muted-foreground text-xs">{label("steps")}</p>
+          )}
           {notice}
           {unsupported ? (
             <p role="alert">{label("unsupported")}</p>
@@ -265,6 +317,7 @@ export function RuntimeManager({ request, close, proceed }: Props) {
               disabled={busy || !report || unsupported || !!error}
               onClick={() => void confirm()}
             >
+              {busy && <Loader2 size={14} className="animate-spin" />}
               {label(request ? (needed.length ? "continue" : "next") : action)}
             </Button>
           </DialogFooter>

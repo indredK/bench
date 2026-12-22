@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Search, X } from "lucide-react"
+import { Check, Search, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -88,6 +88,12 @@ export function CatalogToolbar({ filter, count, total }: Props) {
         aria-pressed={filter.updates}
         onClick={() => filter.change({ query: filter.query, updates: !filter.updates })}
       >
+        <span
+          aria-hidden
+          className={`grid size-4 place-items-center rounded border ${filter.updates ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground"}`}
+        >
+          {filter.updates && <Check className="size-3" strokeWidth={3} />}
+        </span>
         {t("catalog.updates")}
       </Button>
       <span role="status" className="text-muted-foreground ml-auto text-xs tabular-nums">

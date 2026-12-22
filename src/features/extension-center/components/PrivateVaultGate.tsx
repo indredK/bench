@@ -127,11 +127,39 @@ export function PrivateVaultSettingsDialog({
         </DialogHeader>
 
         <div className="space-y-4 py-2">
+          <div className="bg-muted/50 max-h-52 space-y-2 overflow-y-auto rounded-md border p-3 text-xs">
+            {(
+              [
+                ["default", t("extensionCenter.vault.sourceDefault"), status.defaultRegistry],
+                ["private", t("extensionCenter.vault.sourcePrivate"), status.privateRegistry],
+                ["custom", t("extensionCenter.vault.sourceCustom"), status.registryUrl],
+                ...(status.registryUrls ?? [])
+                  .filter((url) => url !== status.registryUrl)
+                  .map((url) => [url, t("extensionCenter.vault.sourceCustom"), url] as const),
+              ] as const
+            ).map(
+              ([id, title, url]) =>
+                url && (
+                  <div key={id}>
+                    <strong className={status.registrySource === id ? "text-primary" : ""}>
+                      {status.registrySource === id ? "✓ " : ""}
+                      {title}
+                    </strong>
+                    <code className="block break-all select-text">
+                      {new URL("registry.json", url + "/").href}
+                    </code>
+                  </div>
+                ),
+            )}
+            <p className="text-muted-foreground">{t("extensionCenter.vault.sourceHint")}</p>
+          </div>
           <div className="space-y-1.5">
             <label className="text-xs font-medium">
               {t("extensionCenter.vault.registryUrlLabel")}
             </label>
             <Input
+              aria-label={t("extensionCenter.vault.registryUrlLabel")}
+              list="saved-registry-urls"
               value={registryUrl}
               onChange={(event) => setRegistryUrl(event.target.value)}
               placeholder={t("extensionCenter.vault.registryUrlPlaceholder")}
@@ -139,6 +167,11 @@ export function PrivateVaultSettingsDialog({
             />
           </div>
 
+          <datalist id="saved-registry-urls">
+            {status.registryUrls?.map((url) => (
+              <option key={url} value={url} />
+            ))}
+          </datalist>
           {[
             {
               id: "market",

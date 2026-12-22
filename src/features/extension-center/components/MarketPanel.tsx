@@ -83,7 +83,7 @@ export function MarketPanel({
   const extensions = listing?.extensions ?? []
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-2">
       {error ? (
         <FloatingNotice>
           {" "}
@@ -118,9 +118,9 @@ export function MarketPanel({
           <p className="text-sm">{t("extensionCenter.market.empty")}</p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-lg border">
+        <div className="max-h-full overflow-auto rounded-lg border">
           <div
-            className={`bg-muted/50 text-muted-foreground grid ${GRID} items-center gap-3 px-4 py-2 text-xs font-medium`}
+            className={`bg-muted text-muted-foreground sticky top-0 z-10 grid ${GRID} items-center gap-3 px-4 py-2 text-xs font-medium`}
           >
             <span>{t("extensionCenter.name")}</span>
             <span>{t("extensionCenter.market.latest")}</span>

@@ -11,7 +11,7 @@ use std::{
     sync::OnceLock,
     time::Duration,
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
 
 pub(super) static ROOT: OnceLock<PathBuf> = OnceLock::new();
 #[derive(Deserialize, Serialize, Clone)]
@@ -445,7 +445,15 @@ fn activate(c: &Catalog, a: &Asset) -> AppResult<()> {
     }
     result
 }
-async fn download(app: &AppHandle, tag: &str, a: &Asset) -> AppResult<()> {
+fn progress(view: &tauri::Webview, a: &Asset, stage: &str, received: u64) {
+    let _ = view.emit_to(
+        EventTarget::webview(view.label()),
+        "bench-runtime-progress",
+        serde_json::json!({"id":a.id,"stage":stage,"received":received,"total":a.bytes}),
+    );
+}
+
+async fn download(app: &AppHandle, view: &tauri::Webview, tag: &str, a: &Asset) -> AppResult<()> {
     let (_, token) = super::private_vault::resolve_active_market_credentials(app).await?;
     let file = cache(a)?;
     fs::create_dir_all(root()?.with_file_name("runtime-cache"))?;
@@ -467,6 +475,8 @@ async fn download(app: &AppHandle, tag: &str, a: &Asset) -> AppResult<()> {
         ));
     }
     let mut buf = Vec::new();
+    let mut last = std::time::Instant::now();
+    progress(view, a, "download", 0);
     while let Some(chunk) = response
         .chunk()
         .await
@@ -476,7 +486,12 @@ async fn download(app: &AppHandle, tag: &str, a: &Asset) -> AppResult<()> {
             return Err(AppError::invalid_input("Runtime size limit"));
         }
         buf.extend_from_slice(&chunk);
+        if last.elapsed() >= Duration::from_millis(100) || buf.len() == a.bytes as usize {
+            progress(view, a, "download", buf.len() as u64);
+            last = std::time::Instant::now();
+        }
     }
+    progress(view, a, "verify", buf.len() as u64);
     if buf.len() != a.bytes as usize
         || Sha256::digest(&buf)
             .iter()
@@ -497,7 +512,12 @@ async fn download(app: &AppHandle, tag: &str, a: &Asset) -> AppResult<()> {
     fs::rename(part, file)?;
     Ok(())
 }
-async fn install_asset(app: &AppHandle, c: &Catalog, id: &str) -> AppResult<()> {
+async fn install_asset(
+    app: &AppHandle,
+    view: &tauri::Webview,
+    c: &Catalog,
+    id: &str,
+) -> AppResult<()> {
     let a = asset(c, id)?;
     let dir = directory(a)?;
     if matches!(id, "python" | "services")
@@ -512,16 +532,18 @@ async fn install_asset(app: &AppHandle, c: &Catalog, id: &str) -> AppResult<()> 
     if matches!(id, "services" | "yt-dlp" | "pycryptodome" | "unicorn") {
         tool("python")?;
     }
+    progress(view, a, "check", 0);
     let check = a.clone();
     let local = tokio::task::spawn_blocking(move || cached(&check))
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
     if !local {
-        download(app, &c.tag, a).await?
+        download(app, view, &c.tag, a).await?
     }
     if !super::private_vault::is_unlocked() {
         return Err(AppError::forbidden_path("Bench locked"));
     }
+    progress(view, a, "activate", a.bytes);
     let copy = a.clone();
     tokio::task::spawn_blocking(move || activate(&catalog()?, &copy))
         .await
@@ -545,7 +567,7 @@ fn append_history(id: &str, version: &str, action: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 插件窗口按自己的签名运行计划按需安装可选组件；不能安装计划外资产。
+/// 插件窗口按自己的签名运行计划补齐缺失的必需组件或安装指定可选组件；不能安装计划外资产。
 #[tauri::command]
 pub async fn ext_runtime_install(
     app: AppHandle,
@@ -578,13 +600,31 @@ pub async fn ext_runtime_install(
     let version = manifest["version"].as_str().unwrap_or_default().to_string();
     let plan = plan_for(&c, &extension_id, &version)
         .ok_or_else(|| AppError::forbidden_path("Plugin runtime plan is unavailable"))?;
+    // A stopped plugin may restore missing core dependencies in its signed plan.
+    // Existing healthy installations must never be replaced by a plugin request.
+    if id == "required" {
+        for dep in &plan.required {
+            let a = asset(&c, dep)?;
+            let check = a.clone();
+            let ready = tokio::task::spawn_blocking(move || {
+                directory(&check).is_ok_and(|d| valid(&check, &d))
+            })
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?;
+            if !ready {
+                install_asset(&app, &webview, &c, dep).await?;
+                append_history(dep, &a.version, "install")?;
+            }
+        }
+        return Ok(serde_json::json!({"ok":true,"id":id,"version":version}));
+    }
     if !plan.optional.iter().any(|dep| dep == &id) {
         return Err(AppError::forbidden_path(
             "Runtime is not an optional dependency of this plugin",
         ));
     }
     let a = asset(&c, &id)?;
-    install_asset(&app, &c, &id).await?;
+    install_asset(&app, &webview, &c, &id).await?;
     append_history(&id, &a.version, "install")?;
     Ok(serde_json::json!({"ok": true, "id": id, "version": a.version}))
 }
@@ -609,7 +649,7 @@ pub async fn ext_runtime(
         let dir = directory(a)?;
         match action.as_str() {
             "install" | "repair" => {
-                install_asset(&app, &c, &id).await?;
+                install_asset(&app, &webview, &c, &id).await?;
             }
             "remove" => {
                 if !users(&c, &id)?.is_empty()
