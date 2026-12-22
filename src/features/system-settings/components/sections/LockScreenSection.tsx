@@ -29,7 +29,10 @@ export function LockScreenSection() {
   const section = useSettingsSectionLoader("lock-screen", refresh)
 
   return (
-    <SettingGroup title={t("systemSettings.actions.lockPasswordTitle")}>
+    <SettingGroup
+      title={t("systemSettings.actions.lockPasswordTitle")}
+      onTitleClick={systemSettingsUseCases.openLockScreenSettings}
+    >
       {section.status === "error" ? (
         <SettingsSectionState
           status="error"

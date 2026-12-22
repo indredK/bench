@@ -1,3 +1,4 @@
+import { systemSettingsUseCases } from "@/features/system-settings/services/system-settings.use-cases"
 import { useCallback, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Loader2, ShieldCheck } from "lucide-react"
@@ -110,6 +111,7 @@ export function AppAuthorizeSection() {
     <>
       <SettingGroup
         title={t("systemSettings.advanced.appAuthorize.title")}
+        onTitleClick={systemSettingsUseCases.openPrivacySecuritySettings}
         contentClassName="flex items-center justify-between gap-4"
       >
         <p className="text-muted-foreground text-xs leading-relaxed">

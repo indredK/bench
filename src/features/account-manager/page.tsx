@@ -326,7 +326,6 @@ function AccountManagerPage() {
     <PageShell className="min-w-0 overflow-hidden">
       <PageHeader
         title={t("sidebar.accountManager")}
-        subtitle={t("accountManager.subtitle")}
         actions={
           !wide &&
           c.selectedStation && (

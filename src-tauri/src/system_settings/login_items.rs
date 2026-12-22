@@ -13,11 +13,7 @@ pub async fn get_login_items() -> AppResult<Vec<super::types::LoginItem>> {
             end repeat
             return items
         end tell"#;
-        let output = std::process::Command::new("osascript")
-            .args(["-e", script])
-            .output()
-            .map_err(|e| AppError::internal(format!("osascript: {e}")))?;
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stdout = run_cmd_err("/usr/bin/osascript", &["-e", script])?;
         if stdout.is_empty() {
             return Ok(vec![]);
         }

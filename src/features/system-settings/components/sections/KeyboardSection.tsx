@@ -36,7 +36,10 @@ export function KeyboardSection() {
   const section = useSettingsSectionLoader("keyboard", refresh)
 
   return (
-    <SettingGroup title={t("systemSettings.keyboard.title")}>
+    <SettingGroup
+      title={t("systemSettings.keyboard.title")}
+      onTitleClick={systemSettingsUseCases.openKeyboardSettings}
+    >
       {section.status === "error" ? (
         <SettingsSectionState
           status="error"

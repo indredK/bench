@@ -263,6 +263,15 @@ export function openLoginItemsSettings() {
 export function openNetworkSettings() {
   return invokeTauriCommand(TAURI_COMMANDS.systemSettings.openNetworkSettings)
 }
+export function openSharingSettings() {
+  return invokeTauriCommand(TAURI_COMMANDS.systemSettings.openSharingSettings)
+}
+export function openAirdropSettings() {
+  return invokeTauriCommand(TAURI_COMMANDS.systemSettings.openAirdropSettings)
+}
+export function openScreenshotSettings() {
+  return invokeTauriCommand(TAURI_COMMANDS.systemSettings.openScreenshotSettings)
+}
 export function openPrivacySecuritySettings() {
   return invokeTauriCommand(TAURI_COMMANDS.systemSettings.openPrivacySecuritySettings)
 }

@@ -1,6 +1,7 @@
 /**
- * Probe Header / 网络探测标题栏: 标题副标题 | 五个 L1 | 探测原点 + 能力包.
+ * Probe Header / 网络探测标题栏: 五个 L1 | 探测原点 + 能力包.
  */
+import { Activity, Globe, Gauge, Shield, Radar } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { PageHeader, PageTabs } from "@/components/layout/PageHeader"
 import { Button } from "@/components/ui/button"
@@ -33,17 +34,20 @@ export function ProbeHeader({
   activeNodeId: string
   onManagePacks: () => void
 }) {
+  const icons = { basic: Activity, sites: Globe, test: Gauge, security: Shield, discover: Radar }
   const { t } = useTranslation()
   return (
     <PageHeader
       title={t("networkProbe.title")}
-      subtitle={t("networkProbe.headerSubtitle")}
       nav={
         <PageTabs
           ariaLabel={t("networkProbe.nav.l1")}
           value={l1}
           onChange={onSelectL1}
-          items={L1_IDS.map((id) => ({ id, label: t(`networkProbe.l1.${id}`) }))}
+          items={L1_IDS.map((id) => {
+            const Icon = icons[id]
+            return { id, icon: <Icon />, label: t(`networkProbe.l1.${id}`) }
+          })}
         />
       }
       actions={

@@ -383,5 +383,5 @@ pub async fn get_firewall_status() -> AppResult<FirewallStatus> {
 
 #[tauri::command]
 pub async fn open_system_network_settings() -> AppResult<()> {
-    crate::system_settings::system_pane_registry::open_network_settings()
+    crate::system_settings::system_pane_registry::open_network_settings().await
 }

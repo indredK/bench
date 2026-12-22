@@ -29,6 +29,7 @@ fn subprocess_failure(cmd: &str, error: crate::subprocess::SubprocessError) -> S
 #[cfg(target_os = "macos")]
 pub fn run_cmd(cmd: &str, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new(cmd);
+    command.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
     command.args(args);
     let output = crate::subprocess::run_output_with_timeout(&mut command, QUICK_CMD_TIMEOUT, None)
         .map_err(|e| subprocess_failure(cmd, e))?;
@@ -45,6 +46,7 @@ pub fn run_cmd(_cmd: &str, _args: &[&str]) -> Result<String, String> {
 #[cfg(target_os = "macos")]
 pub fn run_cmd_err(cmd: &str, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new(cmd);
+    command.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
     command.args(args);
     let output = crate::subprocess::run_output_with_timeout(&mut command, QUICK_CMD_TIMEOUT, None)
         .map_err(|e| subprocess_failure(cmd, e))?;
@@ -67,7 +69,7 @@ pub fn sudo_cmd(shell_cmd: &str) -> Result<String, String> {
         "do shell script \"{}\" with administrator privileges",
         shell_cmd.replace('\\', "\\\\").replace('"', "\\\"")
     );
-    let mut command = Command::new("osascript");
+    let mut command = Command::new("/usr/bin/osascript");
     command.args(["-e", &script]);
     let output = crate::subprocess::run_output_with_timeout(&mut command, PROMPT_CMD_TIMEOUT, None)
         .map_err(|e| subprocess_failure("osascript", e))?;
@@ -233,7 +235,7 @@ pub fn defaults_write_current_host(_domain: &str, _key: &str, _value: &str) -> R
 /// Restart Finder (macOS only, no-op on other platforms)
 #[cfg(target_os = "macos")]
 pub fn restart_finder() {
-    let _ = Command::new("killall").arg("Finder").output();
+    let _ = Command::new("/usr/bin/killall").arg("Finder").output();
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -242,7 +244,7 @@ pub fn restart_finder() {}
 /// Restart Dock (macOS only, no-op on other platforms)
 #[cfg(target_os = "macos")]
 pub fn restart_dock() {
-    let _ = Command::new("killall").arg("Dock").output();
+    let _ = Command::new("/usr/bin/killall").arg("Dock").output();
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -253,7 +255,9 @@ pub fn restart_dock() {}
 /// 之后必须重启 ControlCenter 才能立即生效,否则系统 UI 不会刷新。
 #[cfg(target_os = "macos")]
 pub fn restart_controlcenter() {
-    let _ = Command::new("killall").arg("ControlCenter").output();
+    let _ = Command::new("/usr/bin/killall")
+        .arg("ControlCenter")
+        .output();
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -265,7 +269,9 @@ pub fn restart_controlcenter() {}
 /// 这是传统的刷新命令,与 restart_controlcenter 互补,两者一起调用可覆盖各版本。
 #[cfg(target_os = "macos")]
 pub fn restart_system_ui_server() {
-    let _ = Command::new("killall").arg("SystemUIServer").output();
+    let _ = Command::new("/usr/bin/killall")
+        .arg("SystemUIServer")
+        .output();
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -276,7 +282,9 @@ pub fn restart_system_ui_server() {}
 /// 用于版本相关的兼容性处理 (如 Ventura 13+ 电池百分比设置迁移)。
 #[cfg(target_os = "macos")]
 pub fn macos_major_version() -> u32 {
-    let output = Command::new("sw_vers").args(["-productVersion"]).output();
+    let output = Command::new("/usr/bin/sw_vers")
+        .args(["-productVersion"])
+        .output();
     match output {
         Ok(o) => {
             let v = String::from_utf8_lossy(&o.stdout).trim().to_string();

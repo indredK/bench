@@ -1,11 +1,4 @@
-/**
- * Page Header / 页面标题栏: 所有模块页顶部统一的一行（标题 + 副标题 | 页内导航 | 操作）.
- *
- * 约定（对齐 docs/how-to/ux-standards.md §1）：
- * - 固定 `h-12`，底边线与侧栏品牌区的分隔线对齐，切换页面时标题栏不跳动。
- * - 标题/副标题永远在最左，单行省略并带 `title`；页内导航紧随其后；操作按钮靠右、统一 `size="sm"`。
- * - 页面主体用 `PageBody`：只有它滚动，标题栏永远可见。
- */
+/** Shared navigation and actions. Keep the page name available to assistive technology. */
 import type { ReactNode } from "react"
 
 import { cn } from "@/lib/utils"
@@ -13,40 +6,31 @@ import { cn } from "@/lib/utils"
 export interface PageNavItem<T extends string = string> {
   id: T
   label: string
-  icon?: ReactNode
+  icon: ReactNode
   /** 右上角计数/提示（如「可更新 2」）；0 / undefined 不显示。 */
   badge?: number
 }
 
 export function PageHeader({
   title,
-  subtitle,
   nav,
   actions,
   className,
 }: {
   title: string
-  subtitle?: string
   /** 页内导航，传 `<PageTabs />`。 */
   nav?: ReactNode
   /** 右侧操作区。 */
   actions?: ReactNode
   className?: string
 }) {
+  const heading = <h1 className="sr-only">{title}</h1>
+  if (!nav && !actions) return heading
   return (
     <header className={cn("flex h-12 shrink-0 items-center gap-2 border-b xl:gap-4", className)}>
-      <div className={cn("min-w-0", nav ? "max-w-32 shrink-0 lg:max-w-40 xl:max-w-64" : "flex-1")}>
-        <h1 className="truncate text-base leading-tight font-semibold" title={title}>
-          {title}
-        </h1>
-        {subtitle ? (
-          <p className="text-muted-foreground truncate text-xs leading-tight" title={subtitle}>
-            {subtitle}
-          </p>
-        ) : null}
-      </div>
+      {heading}
       {nav ? <div className="flex h-full min-w-0 flex-1 items-stretch">{nav}</div> : null}
-      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div> : null}
     </header>
   )
 }
@@ -74,6 +58,7 @@ export function PageTabs<T extends string>({
         return (
           <button
             key={item.id}
+            title={item.label}
             type="button"
             role="tab"
             aria-selected={active}
@@ -95,18 +80,18 @@ export function PageTabs<T extends string>({
             }}
             onClick={() => onChange(item.id)}
             className={cn(
-              "flex shrink-0 items-center gap-1.5 border-b-2 px-2 text-xs font-medium whitespace-nowrap transition-colors xl:px-3",
+              "relative flex w-28 shrink-0 items-center justify-center gap-1.5 border-b-2 px-1 text-xs font-medium whitespace-nowrap transition-colors xl:w-32 [&_svg]:size-3.5 [&_svg]:shrink-0",
               active
                 ? "border-primary text-primary"
                 : "text-muted-foreground hover:text-foreground hover:border-border border-transparent",
             )}
           >
             {item.icon}
-            {item.label}
-            {item.badge !== undefined ? (
+            <span className="truncate">{item.label}</span>
+            {!!item.badge ? (
               <span
                 aria-hidden={!item.badge}
-                className="bg-primary text-primary-foreground inline-flex w-6 items-center justify-center rounded-full px-1 text-[10px] leading-4 font-semibold aria-hidden:invisible"
+                className="bg-primary text-primary-foreground inline-flex shrink-0 items-center justify-center rounded-full px-1 text-[10px] leading-4 font-semibold aria-hidden:invisible"
               >
                 {item.badge > 99 ? "99+" : item.badge}
               </span>

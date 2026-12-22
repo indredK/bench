@@ -712,6 +712,9 @@ export const TAURI_COMMAND_CONTRACTS = {
   open_lock_screen_settings: defineTauriCommand<undefined, void>()("open_lock_screen_settings"),
   open_login_items_settings: defineTauriCommand<undefined, void>()("open_login_items_settings"),
   open_network_settings: defineTauriCommand<undefined, void>()("open_network_settings"),
+  open_sharing_settings: defineTauriCommand<undefined, void>()("open_sharing_settings"),
+  open_airdrop_settings: defineTauriCommand<undefined, void>()("open_airdrop_settings"),
+  open_screenshot_settings: defineTauriCommand<undefined, void>()("open_screenshot_settings"),
   open_privacy_security_settings: defineTauriCommand<undefined, void>()(
     "open_privacy_security_settings",
   ),
@@ -1043,6 +1046,7 @@ export const TAURI_COMMAND_CONTRACTS = {
   ext_private_vault_configure: defineTauriCommand<
     {
       registryUrl?: string
+      registrySource?: PrivateVaultStatus["registrySource"]
       token?: string
       clearTokenFlag?: boolean
       updateToken?: string
@@ -1399,6 +1403,9 @@ export const TAURI_COMMANDS = {
     openLockScreenSettings: commandName("open_lock_screen_settings"),
     openLoginItemsSettings: commandName("open_login_items_settings"),
     openNetworkSettings: commandName("open_network_settings"),
+    openSharingSettings: commandName("open_sharing_settings"),
+    openAirdropSettings: commandName("open_airdrop_settings"),
+    openScreenshotSettings: commandName("open_screenshot_settings"),
     openPrivacySecuritySettings: commandName("open_privacy_security_settings"),
     resetTccPermission: commandName("reset_tcc_permission"),
     getLoginItems: commandName("get_login_items"),
@@ -1760,6 +1767,9 @@ export const TAURI_COMMAND_ARG_KEYS = {
   open_lock_screen_settings: [],
   open_login_items_settings: [],
   open_network_settings: [],
+  open_sharing_settings: [],
+  open_airdrop_settings: [],
+  open_screenshot_settings: [],
   open_privacy_security_settings: [],
   reset_tcc_permission: ["service", "bundleId"],
   // system settings - login items
@@ -1903,6 +1913,7 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_private_vault_lock: [],
   ext_private_vault_configure: [
     "registryUrl",
+    "registrySource",
     "token",
     "clearTokenFlag",
     "updateToken",

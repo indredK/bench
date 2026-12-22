@@ -8,7 +8,17 @@ import { useEffect, useState, useCallback, useMemo } from "react"
 import { useTranslation } from "react-i18next"
 import { PageBody, PageHeader, PageShell, PageTabs } from "@/components/layout/PageHeader"
 import { toast } from "sonner"
-import { Loader2Icon, ExternalLink, FolderOpen, Search, X } from "lucide-react"
+import {
+  Palette,
+  Shield,
+  Monitor,
+  SlidersHorizontal,
+  Loader2Icon,
+  ExternalLink,
+  FolderOpen,
+  Search,
+  X,
+} from "lucide-react"
 import { systemSettingsUseCases } from "@/features/system-settings/services/system-settings.use-cases"
 import { useSystemSettingsStore, type SettingsTab } from "@/features/system-settings/store"
 import { useShallow } from "zustand/react/shallow"
@@ -49,6 +59,12 @@ import { searchSettings } from "./search-index"
 
 // ── Constants ──
 
+const tabIcons = {
+  appearance: Palette,
+  security: Shield,
+  system: Monitor,
+  advanced: SlidersHorizontal,
+}
 const TAB_IDS: SettingsTab[] = ["appearance", "security", "system", "advanced"]
 
 function isSnapshotLoaded(loadedTabs: Set<string>) {
@@ -308,14 +324,18 @@ export default function SystemSettings(_props: SystemSettingsProps) {
             <DisplayDockSection className="col-span-2" />
 
             {/* ── Dock & Menu Bar Toggles ── */}
-            <SettingGroup title={t("systemSettings.toggles.title")} className="col-span-2">
+            <SettingGroup
+              title={t("systemSettings.toggles.title")}
+              onTitleClick={systemSettingsUseCases.openDesktopSettings}
+              className="col-span-2"
+            >
               <div className="grid grid-cols-2 gap-x-6 gap-y-1">
                 <SettingToggle
                   label={t("systemSettings.toggles.autohideDock")}
                   description={t("systemSettings.toggles.autohideDockDesc")}
                   checked={store.autohideDock}
                   loading={snapshotReadLoading || store.applyingKeys.has("toggles.autoHideDock")}
-                  onOpenSettings={() => systemSettingsUseCases.openControlCenterSettings()}
+                  onOpenSettings={systemSettingsUseCases.openDesktopSettings}
                   onCheckedChange={async (v) => {
                     await run("toggles.autoHideDock", async () => {
                       await systemSettingsUseCases.setAutohideDockState(v)
@@ -343,6 +363,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
                   loading={
                     snapshotReadLoading || store.applyingKeys.has("toggles.hideDesktopIcons")
                   }
+                  onOpenSettings={systemSettingsUseCases.openDesktopSettings}
                   onCheckedChange={async (v) => {
                     await run("toggles.hideDesktopIcons", async () => {
                       await systemSettingsUseCases.setHideDesktopIconsState(v)
@@ -400,7 +421,11 @@ export default function SystemSettings(_props: SystemSettingsProps) {
             </SettingGroup>
 
             {/* ── Screenshot ── */}
-            <SettingGroup title={t("systemSettings.screenshot.title")} className="col-span-2">
+            <SettingGroup
+              title={t("systemSettings.screenshot.title")}
+              onTitleClick={systemSettingsUseCases.openScreenshotSettings}
+              className="col-span-2"
+            >
               <div className="grid grid-cols-2 gap-x-6 gap-y-1">
                 <SettingToggle
                   label={t("systemSettings.screenshot.disableShadow")}
@@ -408,6 +433,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
                   loading={
                     snapshotReadLoading || store.applyingKeys.has("screenshot.disableShadow")
                   }
+                  onOpenSettings={systemSettingsUseCases.openScreenshotSettings}
                   onCheckedChange={async (v) => {
                     await run("screenshot.disableShadow", async () => {
                       await systemSettingsUseCases.setScreenshotDisableShadow(v)
@@ -421,6 +447,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
                   loading={
                     snapshotReadLoading || store.applyingKeys.has("screenshot.showThumbnail")
                   }
+                  onOpenSettings={systemSettingsUseCases.openScreenshotSettings}
                   onCheckedChange={async (v) => {
                     await run("screenshot.showThumbnail", async () => {
                       await systemSettingsUseCases.setScreenshotShowThumbnail(v)
@@ -498,7 +525,10 @@ export default function SystemSettings(_props: SystemSettingsProps) {
               <LockScreenSection />
 
               {/* ── Network ── */}
-              <SettingGroup title={t("systemSettings.network.title")}>
+              <SettingGroup
+                title={t("systemSettings.network.title")}
+                onTitleClick={systemSettingsUseCases.openNetworkSettings}
+              >
                 <div className="space-y-1">
                   <SettingToggle
                     label={t("systemSettings.network.firewall")}
@@ -518,7 +548,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
                     description={t("systemSettings.network.sshDesc")}
                     checked={store.networkSsh}
                     loading={snapshotReadLoading || store.applyingKeys.has("network.ssh")}
-                    onOpenSettings={() => systemSettingsUseCases.openNetworkSettings()}
+                    onOpenSettings={systemSettingsUseCases.openSharingSettings}
                     onCheckedChange={async (v) => {
                       await run("network.ssh", async () => {
                         await systemSettingsUseCases.setNetworkSshState(v)
@@ -530,7 +560,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
                     label={t("systemSettings.network.screenSharing")}
                     checked={store.networkScreenSharing}
                     loading={snapshotReadLoading || store.applyingKeys.has("network.screenSharing")}
-                    onOpenSettings={() => systemSettingsUseCases.openNetworkSettings()}
+                    onOpenSettings={systemSettingsUseCases.openSharingSettings}
                     onCheckedChange={async (v) => {
                       await run("network.screenSharing", async () => {
                         await systemSettingsUseCases.setNetworkScreenSharingState(v)
@@ -543,7 +573,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
                     description={t("systemSettings.network.airdropDesc")}
                     checked={store.networkAirdropDisabled}
                     loading={snapshotReadLoading || store.applyingKeys.has("network.airdrop")}
-                    onOpenSettings={() => systemSettingsUseCases.openNetworkSettings()}
+                    onOpenSettings={systemSettingsUseCases.openAirdropSettings}
                     onCheckedChange={async (v) => {
                       await run("network.airdrop", async () => {
                         await systemSettingsUseCases.setNetworkAirdropDisabled(v)
@@ -557,7 +587,10 @@ export default function SystemSettings(_props: SystemSettingsProps) {
 
             <div className="space-y-4">
               {/* ── Gatekeeper ── */}
-              <SettingGroup title={t("systemSettings.privacy.gatekeeper")}>
+              <SettingGroup
+                title={t("systemSettings.privacy.gatekeeper")}
+                onTitleClick={systemSettingsUseCases.openPrivacySecuritySettings}
+              >
                 <div
                   className="hover:bg-muted/30 -m-1 cursor-pointer rounded p-1 transition-colors"
                   onClick={() => systemSettingsUseCases.openPrivacySecuritySettings()}
@@ -596,7 +629,10 @@ export default function SystemSettings(_props: SystemSettingsProps) {
               </SettingGroup>
 
               {/* ── TCC Permissions ── */}
-              <SettingGroup title={t("systemSettings.privacy.title")}>
+              <SettingGroup
+                title={t("systemSettings.privacy.title")}
+                onTitleClick={systemSettingsUseCases.openPrivacySecuritySettings}
+              >
                 <p className="text-muted-foreground py-2 text-xs">
                   {t("systemSettings.privacy.description")}
                 </p>
@@ -826,7 +862,10 @@ export default function SystemSettings(_props: SystemSettingsProps) {
 
             <div className="space-y-4">
               {/* ── Power & LowPowerMode ── */}
-              <SettingGroup title={t("systemSettings.toggles.batteryStrategy")}>
+              <SettingGroup
+                title={t("systemSettings.toggles.batteryStrategy")}
+                onTitleClick={systemSettingsUseCases.openBatterySettings}
+              >
                 <div
                   className="flex cursor-pointer items-center gap-1.5 pb-1"
                   onClick={() => systemSettingsUseCases.openBatterySettings()}
@@ -866,7 +905,7 @@ export default function SystemSettings(_props: SystemSettingsProps) {
                   description={t("systemSettings.toggles.screenSaverDesc")}
                   checked={store.screenSaver}
                   loading={snapshotReadLoading || store.applyingKeys.has("toggles.screenSaver")}
-                  onOpenSettings={() => systemSettingsUseCases.openDesktopSettings()}
+                  onOpenSettings={systemSettingsUseCases.openLockScreenSettings}
                   onCheckedChange={async (v) => {
                     await run("toggles.screenSaver", async () => {
                       await systemSettingsUseCases.setScreenSaverState(v)
@@ -877,7 +916,10 @@ export default function SystemSettings(_props: SystemSettingsProps) {
               </SettingGroup>
 
               {/* ── Default Browser ── */}
-              <SettingGroup title={t("systemSettings.browser.title")}>
+              <SettingGroup
+                title={t("systemSettings.browser.title")}
+                onTitleClick={systemSettingsUseCases.openDesktopSettings}
+              >
                 {browserReadError ? (
                   <SettingsSectionState
                     status="error"
@@ -944,7 +986,10 @@ export default function SystemSettings(_props: SystemSettingsProps) {
               <KeyboardSection />
 
               {/* ── Login Items ── */}
-              <SettingGroup title={t("systemSettings.login.title")}>
+              <SettingGroup
+                title={t("systemSettings.login.title")}
+                onTitleClick={systemSettingsUseCases.openLoginItemsSettings}
+              >
                 {loginItemsError ? (
                   <SettingsSectionState
                     status="error"
@@ -1035,13 +1080,15 @@ export default function SystemSettings(_props: SystemSettingsProps) {
       <PageShell>
         <PageHeader
           title={t("sidebar.systemSettings")}
-          subtitle={t("systemSettings.subtitle")}
           nav={
             <PageTabs
               ariaLabel={t("sidebar.systemSettings")}
               value={store.activeTab}
               onChange={handleTabChange}
-              items={TAB_IDS.map((tabId) => ({ id: tabId, label: tabLabels[tabId] }))}
+              items={TAB_IDS.map((tabId) => {
+                const Icon = tabIcons[tabId]
+                return { id: tabId, icon: <Icon />, label: tabLabels[tabId] }
+              })}
             />
           }
           actions={

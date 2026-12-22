@@ -108,6 +108,7 @@ export interface PrivateVaultStatus {
   unlocked: boolean
   hasToken: boolean
   hasUpdateToken: boolean
+  registrySource?: "default" | "private" | "custom"
   registryUrl: string | null
   hasCustomPin: boolean
 }

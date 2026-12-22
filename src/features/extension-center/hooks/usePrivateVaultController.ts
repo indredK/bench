@@ -77,6 +77,7 @@ export function usePrivateVaultController() {
   const configure = useCallback(
     async (params: {
       registryUrl?: string
+      registrySource?: PrivateVaultStatus["registrySource"]
       token?: string
       clearTokenFlag?: boolean
       updateToken?: string
