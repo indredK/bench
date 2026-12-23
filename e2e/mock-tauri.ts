@@ -26,6 +26,12 @@ export async function gotoWithMockedTauri(
       // addInitScript 的参数会跨序列化边界 —— 函数会静默丢失。延迟/拒绝行为
       // 用标记对象编码（__mockDelay / __mockReject），在这里解释执行。
       const runMock = (handler: unknown, args: unknown): unknown => {
+        if (handler && typeof handler === "object" && "__mockSequence" in handler) {
+          const sequence = handler.__mockSequence
+          if (!Array.isArray(sequence) || !sequence.length)
+            throw new Error("Mock sequence exhausted")
+          return runMock(sequence.shift(), args)
+        }
         if (handler && typeof handler === "object" && "__mockReject" in handler) {
           const spec = handler.__mockReject as { code: string; message: string; afterMs?: number }
           return new Promise((_, reject) =>

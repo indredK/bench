@@ -1,4 +1,3 @@
-import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Market Panel / 插件市场: 只做渲染.
  *
@@ -6,8 +5,11 @@ import { FloatingNotice } from "@/components/common/FloatingNotice"
  * 名称/说明 | 最新版本（已装 → 最新）| 状态 | 安装 · 更新。
  * 安装走「prepare 校验 → 信任披露 → commit」两段，这里只触发 prepare。
  */
+import { discoveryFields, platformNames } from "../lib/discovery"
+import { useRef, useState, useLayoutEffect, type ReactNode } from "react"
+import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual"
 import { useTranslation } from "react-i18next"
-import { ArrowRight, Loader2, Puzzle } from "lucide-react"
+import { ArrowRight, Loader2, Puzzle, Star } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -22,9 +24,14 @@ import { translateError, type AppErrorShape } from "@/lib/tauri/errors"
 import { selectMetadata, useResolvedLocale } from "../lib/metadata"
 import { latestInstallable, marketAction } from "../lib/versions"
 
+type ScrollPosition = { top: number; end?: boolean; measurements?: VirtualItem[] }
+
 const GRID = "grid-cols-[minmax(0,1fr)_9rem_7rem_15rem] min-w-[43rem]"
 
 export function MarketPanel({
+  scroll,
+  favorites,
+  unreadIds,
   listing,
   loading,
   error,
@@ -33,10 +40,16 @@ export function MarketPanel({
   installed,
   onOpen,
   onUninstall,
+  onToggleFavorite,
+  onView,
+  readOnly,
   blocked,
   onRefresh,
   onInstall,
 }: {
+  scroll: ScrollPosition
+  favorites: ReadonlySet<string>
+  unreadIds: ReadonlySet<string>
   listing: MarketListing | null
   loading: boolean
   error: AppErrorShape | null
@@ -45,6 +58,9 @@ export function MarketPanel({
   installed: ExtensionSummary[]
   onOpen: (id: string) => void
   onUninstall: (item: ExtensionSummary) => void
+  onToggleFavorite: (id: string) => void
+  onView: (id: string) => void
+  readOnly: boolean
   blocked: boolean
   installedVersions: Record<string, string>
   onRefresh: () => void
@@ -53,6 +69,7 @@ export function MarketPanel({
   const { t } = useTranslation()
   const locale = useResolvedLocale()
 
+  const byId = new Map(installed.map((item) => [item.id, item]))
   const revokedById = new Map<string, RevokedHit>(
     (listing?.revokedHits ?? []).map((hit) => [hit.id, hit]),
   )
@@ -84,33 +101,31 @@ export function MarketPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
-      {error ? (
-        <FloatingNotice>
-          {" "}
-          <p className="text-xs text-red-700">
-            {t("extensionCenter.market.refreshFailed")}：
-            <span className="font-mono">
-              [{error.code}] {translateError(t, error)}
-            </span>
+      {error && (
+        <div className="flex shrink-0 items-center gap-3 rounded-md border border-amber-400/50 bg-amber-500/5 px-3 py-2">
+          <p role="status" className="min-w-0 flex-1 text-xs [overflow-wrap:anywhere]">
+            {t("extensionCenter.market.refreshFailed")} · {translateError(t, error)}
           </p>
-        </FloatingNotice>
-      ) : null}
-
-      {listing?.revokedHits.length ? (
-        <FloatingNotice>
-          {" "}
-          <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
-            <p className="font-semibold">{t("extensionCenter.market.revokedBanner")}</p>
-            <ul className="mt-1 list-inside list-disc text-xs">
-              {listing.revokedHits.map((hit) => (
-                <li key={hit.id}>
-                  {hit.id} @ {hit.version} — {hit.reason}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </FloatingNotice>
-      ) : null}
+          <Button variant="outline" size="sm" disabled={loading} onClick={onRefresh}>
+            {t("extensionCenter.retry")}
+          </Button>
+        </div>
+      )}
+      {!!listing?.revokedHits.length && (
+        <div
+          role="alert"
+          className="text-destructive border-destructive/40 max-h-24 shrink-0 overflow-auto rounded-lg border p-3 text-sm [overflow-wrap:anywhere]"
+        >
+          <p className="font-semibold">{t("extensionCenter.market.revokedBanner")}</p>
+          <ul className="mt-1 list-inside list-disc text-xs">
+            {listing.revokedHits.map((hit) => (
+              <li key={hit.id}>
+                {hit.id} @ {hit.version} — {hit.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {extensions.length === 0 ? (
         <div className="text-muted-foreground flex flex-col items-center gap-2 rounded-xl border border-dashed py-10 text-center">
@@ -118,39 +133,134 @@ export function MarketPanel({
           <p className="text-sm">{t("extensionCenter.market.empty")}</p>
         </div>
       ) : (
-        <div className="max-h-full overflow-auto rounded-lg border">
-          <div
-            className={`bg-muted text-muted-foreground sticky top-0 z-10 grid ${GRID} items-center gap-3 px-4 py-2 text-xs font-medium`}
-          >
-            <span>{t("extensionCenter.name")}</span>
-            <span>{t("extensionCenter.market.latest")}</span>
-            <span>{t("extensionCenter.status")}</span>
-            <span className="text-right">{t("extensionCenter.actions")}</span>
-          </div>
-          {extensions.map((entry) => (
+        <MarketRows entries={extensions} scroll={scroll}>
+          {(entry) => (
             <MarketRow
               key={entry.id}
               entry={entry}
               locale={locale}
               revoked={revokedById.get(entry.id)}
               installedVersion={installedVersions[entry.id]}
-              local={installed.find((item) => item.id === entry.id)}
+              local={byId.get(entry.id)}
+              favorite={favorites.has(entry.id)}
+              onToggleFavorite={onToggleFavorite}
+              onView={onView}
+              unread={unreadIds.has(entry.id)}
               onOpen={onOpen}
               onUninstall={onUninstall}
+              readOnly={readOnly}
               blocked={blocked}
               busy={entry.versions.some((version) =>
                 busyIds.includes(`${entry.id}@${version.version}`),
               )}
               onInstall={onInstall}
             />
-          ))}
-        </div>
+          )}
+        </MarketRows>
       )}
     </div>
   )
 }
 
+function MarketRows({
+  entries,
+  scroll,
+  children,
+}: {
+  entries: MarketExtensionSummary[]
+  scroll: ScrollPosition
+  children: (entry: MarketExtensionSummary) => ReactNode
+}) {
+  const { t } = useTranslation()
+  const container = useRef<HTMLDivElement>(null)
+  const virtual = useVirtualizer({
+    count: entries.length,
+    getItemKey: (index) => entries[index].id,
+    getScrollElement: () => container.current,
+    estimateSize: () => 65,
+    initialMeasurementsCache: scroll.measurements,
+    scrollPaddingStart: 32,
+    initialOffset: () => scroll.top,
+    initialRect: { width: 960, height: 600 },
+    overscan: 6,
+  })
+  useLayoutEffect(() => {
+    if (scroll.end) virtual.scrollToEnd()
+    else if (container.current) container.current.scrollTop = scroll.top
+    return () => {
+      scroll.measurements = virtual.takeSnapshot()
+    }
+  }, [scroll, virtual])
+  return (
+    <div
+      ref={container}
+      data-market-scroll
+      className="min-h-0 overflow-auto rounded-lg border"
+      onScroll={(event) => {
+        const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+        scroll.top = scrollTop
+        scroll.end = scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1
+      }}
+      onKeyDown={(event) => {
+        const target = event.target as HTMLElement
+        const row = target.closest<HTMLElement>("[data-index]")
+        if (!row || !target.matches("button[aria-expanded]")) return
+        const from = Number(row.dataset.index)
+        const to =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? entries.length - 1
+              : event.key === "ArrowDown"
+                ? from + 1
+                : event.key === "ArrowUp"
+                  ? from - 1
+                  : null
+        if (to == null || to < 0 || to >= entries.length) return
+        event.preventDefault()
+        virtual.scrollToIndex(to, { align: "auto" })
+        requestAnimationFrame(() =>
+          container.current
+            ?.querySelector<HTMLButtonElement>(`[data-index="${to}"] button[aria-expanded]`)
+            ?.focus({ preventScroll: true }),
+        )
+      }}
+    >
+      <div
+        className={`bg-muted text-muted-foreground sticky top-0 z-10 grid ${GRID} items-center gap-3 px-4 py-2 text-xs font-medium`}
+      >
+        <span>{t("extensionCenter.name")}</span>
+        <span>{t("extensionCenter.market.latest")}</span>
+        <span>{t("extensionCenter.status")}</span>
+        <span className="text-right">{t("extensionCenter.actions")}</span>
+      </div>
+      <div
+        role="list"
+        className="relative min-w-[43rem]"
+        style={{ height: virtual.getTotalSize() }}
+      >
+        {virtual.getVirtualItems().map((row) => (
+          <div
+            key={row.key}
+            role="listitem"
+            aria-posinset={row.index + 1}
+            aria-setsize={entries.length}
+            ref={virtual.measureElement}
+            data-index={row.index}
+            className="absolute inset-x-0 top-0"
+            style={{ transform: `translateY(${row.start}px)` }}
+          >
+            {children(entries[row.index])}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function MarketRow({
+  favorite,
+  unread,
   entry,
   locale,
   revoked,
@@ -158,36 +268,85 @@ function MarketRow({
   local,
   onOpen,
   onUninstall,
+  onToggleFavorite,
+  onView,
+  readOnly,
   blocked,
   busy,
   onInstall,
 }: {
+  favorite: boolean
+  unread: boolean
   entry: MarketExtensionSummary
   locale: string
   revoked: RevokedHit | undefined
   local: ExtensionSummary | undefined
   onOpen: (id: string) => void
   onUninstall: (item: ExtensionSummary) => void
+  onToggleFavorite: (id: string) => void
+  onView: (id: string) => void
+  readOnly: boolean
   blocked: boolean
   installedVersion: string | undefined
   busy: boolean
   onInstall: (extensionId: string, version: string) => void
 }) {
   const { t } = useTranslation()
+  const [expanded, setExpanded] = useState(false)
   const latest = latestInstallable(entry)
   const description = selectMetadata(locale, { zh: entry.descriptionZh, en: entry.descriptionEn })
+  const name = selectMetadata(locale, { zh: entry.displayZh, en: entry.displayEn }, entry.id)
+  const favoriteLabel = t("extensionCenter.market.favorite", { name })
   const action = revoked ? null : marketAction(entry, installedVersion)
   const detail = [entry.id, entry.publisherName].filter(Boolean).join(" · ")
 
   return (
     <div className={`grid ${GRID} items-center gap-3 border-t px-4 py-2.5`}>
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium">
-          {selectMetadata(locale, { zh: entry.displayZh, en: entry.displayEn }, entry.id)}
-        </p>
-        <p className="text-muted-foreground truncate text-xs" title={description || detail}>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            title={favoriteLabel}
+            aria-label={favoriteLabel}
+            aria-pressed={favorite}
+            onClick={() => onToggleFavorite(entry.id)}
+          >
+            <Star aria-hidden className={favorite ? "fill-current text-amber-500" : ""} />
+          </Button>
+          <button
+            type="button"
+            className="focus-visible:ring-ring flex min-w-0 flex-1 items-center gap-2 rounded text-left text-sm font-medium focus-visible:ring-2"
+            aria-expanded={expanded}
+            onClick={() => {
+              if (!expanded) onView(entry.id)
+              setExpanded(!expanded)
+            }}
+          >
+            <span className="truncate">{name}</span>
+            {unread && <Badge variant="secondary">{t("extensionCenter.market.newPlugin")}</Badge>}
+          </button>
+        </div>
+        <p
+          className={
+            expanded
+              ? "text-muted-foreground text-xs break-words"
+              : "text-muted-foreground truncate text-xs"
+          }
+          title={description || detail}
+        >
           {description || detail}
         </p>
+        {expanded && <p className="text-muted-foreground text-xs break-all">{detail}</p>}
+        {expanded && entry.discovery && (
+          <div className="text-muted-foreground text-xs break-words">
+            <p>
+              {entry.discovery.version} · {platformNames(entry.discovery.platforms)}
+            </p>
+            <p>{discoveryFields(entry).join(" · ")}</p>
+          </div>
+        )}
         {revoked ? (
           <p className="truncate text-xs text-red-700" title={revoked.reason}>
             {t("extensionCenter.market.revokedNote").replace("{reason}", revoked.reason)}
@@ -206,7 +365,9 @@ function MarketRow({
         )}
       </span>
       <div className="flex flex-col items-start gap-1">
-        {action === "update" ? (
+        {entry.claimRequired ? (
+          <Badge variant="outline">{t("extensionCenter.market.unbound")}</Badge>
+        ) : action === "update" ? (
           <Badge variant="outline" className="border-blue-300 text-blue-700 dark:text-blue-300">
             {t("extensionCenter.market.updateAvailable")}
           </Badge>
@@ -217,6 +378,19 @@ function MarketRow({
             {t("extensionCenter.market.notInstalled")}
           </span>
         )}
+        {latest?.platformUnsupported && (
+          <p className="text-destructive text-xs break-words">
+            {t("errors.MARKET_PLATFORM_UNSUPPORTED")}
+          </p>
+        )}
+        {latest?.compatible &&
+          !latest.platformUnsupported &&
+          latest.runtimeUnavailable &&
+          !readOnly && (
+            <p className="text-destructive text-xs break-words">
+              {t("extensionCenter.market.runtimeUnavailable")}
+            </p>
+          )}
         {latest && !latest.compatible ? (
           <Badge variant="destructive">
             {t("extensionCenter.market.requiresBench").replace("{range}", latest.enginesBench)}
@@ -245,14 +419,19 @@ function MarketRow({
             variant={action === "reinstall" ? "outline" : "default"}
             size="sm"
             aria-busy={busy}
-            disabled={blocked || busy}
-            onClick={() => onInstall(entry.id, latest.version)}
+            disabled={blocked || busy || readOnly}
+            onClick={() => {
+              onView(entry.id)
+              onInstall(entry.id, latest.version)
+            }}
           >
-            {action === "update"
-              ? t("extensionCenter.market.update")
-              : action === "reinstall"
-                ? t("extensionCenter.market.reinstall")
-                : t("extensionCenter.market.install")}
+            {entry.claimRequired
+              ? t("extensionCenter.market.reviewSource")
+              : action === "update"
+                ? t("extensionCenter.market.update")
+                : action === "reinstall"
+                  ? t("extensionCenter.market.reinstall")
+                  : t("extensionCenter.market.install")}
           </Button>
         )}
         {!latest && <Badge variant="outline">{t("extensionCenter.market.yanked")}</Badge>}

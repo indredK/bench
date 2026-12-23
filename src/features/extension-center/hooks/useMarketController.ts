@@ -4,11 +4,12 @@
  * 信任披露（A4-1）：install 分两段 —— `prepare` 下载并完成全部安全校验，
  * 弹窗展示 ACL 权限；用户确认后 `commit` 原子落位。
  */
-import { useCallback } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import {
+  cancelMarketInstall,
   commitMarketInstall,
   listInstalledExtensions,
   listMarketExtensions,
@@ -16,12 +17,108 @@ import {
 } from "@/lib/tauri/commands/extension-center"
 import { parseCommandError, translateError } from "@/lib/tauri/errors"
 
-import { useExtensionCenterStore } from "../store"
+import { emptyCollection, changeCollection, type CollectionView } from "../lib/collection"
+import { nextUnread } from "../lib/versions"
+import { MarketHistory } from "../lib/market-history"
+import { useExtensionCenterStore, withRevocations } from "../store"
 
 // The store outlives the page. A response from a previous mount must never replace a newer catalog.
+const POLL_MS = 5 * 60_000
+const EXPIRY_MS = 15 * 60_000
+const FOREGROUND_MS = 30_000
+let activeScope: string | null = null
+let failures = 0
+let retryAt = 0
 let latestRequest = 0
+let scope = 0
+let inFlight: Promise<void> | null = null
 
-export function useMarketController() {
+const history = new MarketHistory()
+
+function discardPending() {
+  const { pendingPreview, committing } = useExtensionCenterStore.getState()
+  if (pendingPreview && !committing)
+    void cancelMarketInstall(pendingPreview.reviewId).catch(() => {
+      // Scope invalidation also discards the host review. Never leak errors into the next scope.
+    })
+}
+
+function selectScope(next: string | null) {
+  discardPending()
+  const restored = history.switch(activeScope, next, useExtensionCenterStore.getState())
+  activeScope = next
+  failures = 0
+  retryAt = 0
+  scope++
+  latestRequest++
+  inFlight = null
+  useExtensionCenterStore.setState({
+    ...restored,
+    pendingPreview: null,
+    marketError: null,
+    marketLoading: false,
+    collectionView: "all",
+  })
+}
+
+export function clearMarketScope() {
+  selectScope(null)
+}
+
+function expired(checked: number | null) {
+  const now = Date.now()
+  return checked == null || now < checked || now - checked >= EXPIRY_MS
+}
+
+export function useMarketController(session?: string | null) {
+  const collection = useExtensionCenterStore((s) => s.collection)
+  const collectionView = useExtensionCenterStore((s) => s.collectionView)
+  const setCollectionView = useCallback(
+    (view: CollectionView) => {
+      if (session && session === activeScope)
+        useExtensionCenterStore.setState({ collectionView: view })
+    },
+    [session],
+  )
+  const updateCollection = useCallback(
+    (id: string, action: "favorite" | "opened") => {
+      if (!session || session !== activeScope) return
+      useExtensionCenterStore.setState((state) => {
+        const next = changeCollection(state.collection, state.marketListing, id, action)
+        return next === state.collection ? state : { collection: next }
+      })
+    },
+    [session],
+  )
+  const toggleFavorite = useCallback(
+    (id: string) => updateCollection(id, "favorite"),
+    [updateCollection],
+  )
+  const recordOpened = useCallback(
+    (id: string) => updateCollection(id, "opened"),
+    [updateCollection],
+  )
+  const unreadMarketIds = useExtensionCenterStore((s) => s.unreadMarketIds)
+  const markViewed = useCallback(
+    (id: string) => {
+      if (!session || session !== activeScope) return
+      useExtensionCenterStore.setState((state) => {
+        if (!state.unreadMarketIds.has(id)) return state
+        const unread = new Set(state.unreadMarketIds)
+        unread.delete(id)
+        return { unreadMarketIds: unread }
+      })
+    },
+    [session],
+  )
+  const snapshotOnly = useExtensionCenterStore((s) => s.snapshotOnly)
+  const checkedAt = useExtensionCenterStore((s) => s.marketCheckedAt)
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!checkedAt || expired(checkedAt)) return
+    const timer = window.setTimeout(() => tick((v) => v + 1), checkedAt + EXPIRY_MS - Date.now())
+    return () => window.clearTimeout(timer)
+  }, [checkedAt])
   const { t } = useTranslation()
   const marketListing = useExtensionCenterStore((s) => s.marketListing)
   const marketLoading = useExtensionCenterStore((s) => s.marketLoading)
@@ -29,7 +126,6 @@ export function useMarketController() {
   const pendingPreview = useExtensionCenterStore((s) => s.pendingPreview)
   const committing = useExtensionCenterStore((s) => s.committing)
   const busyIds = useExtensionCenterStore((s) => s.busyIds)
-  const setMarketListing = useExtensionCenterStore((s) => s.setMarketListing)
   const setMarketLoading = useExtensionCenterStore((s) => s.setMarketLoading)
   const setMarketError = useExtensionCenterStore((s) => s.setMarketError)
   const setPendingPreview = useExtensionCenterStore((s) => s.setPendingPreview)
@@ -39,22 +135,118 @@ export function useMarketController() {
 
   const refreshMarket = useCallback(
     async (reset = false) => {
-      if (reset) setMarketListing(null)
+      if (reset) clearMarketScope()
+      if (inFlight) return inFlight
       // Saving credentials can supersede an outstanding anonymous request.
       const id = ++latestRequest
-      setMarketLoading(true)
-      setMarketError(null)
-      try {
-        const listing = await listMarketExtensions()
-        if (latestRequest === id) setMarketListing(listing)
-      } catch (rawError) {
-        if (latestRequest === id) setMarketError(parseCommandError(rawError))
-      } finally {
-        if (latestRequest === id) setMarketLoading(false)
+      const load = async () => {
+        setMarketLoading(true)
+        try {
+          const listing = await listMarketExtensions()
+          if (latestRequest !== id) return
+          failures = 0
+          retryAt = 0
+          useExtensionCenterStore.setState((state) => ({
+            items: withRevocations(state.items, listing),
+            unreadMarketIds: nextUnread(state.marketListing, listing, state.unreadMarketIds),
+            marketError: null,
+            marketListing: listing,
+            marketCheckedAt: Date.now(),
+            snapshotOnly: false,
+          }))
+        } catch (rawError) {
+          if (latestRequest !== id) return
+          const error = parseCommandError(rawError)
+          failures = Math.min(6, failures + 1)
+          retryAt = Date.now() + Math.min(POLL_MS, 10_000 * 2 ** (failures - 1))
+          if (
+            error.code.startsWith("MARKET_AUTH_") ||
+            [
+              "VAULT_LOCKED",
+              "MARKET_SOURCE_CHANGED",
+              "VAULT_CONFIG_INVALID",
+              "MARKET_INDEX_PRIVATE",
+            ].includes(error.code)
+          ) {
+            discardPending()
+            history.clear()
+            useExtensionCenterStore.setState({
+              collection: emptyCollection(),
+              collectionView: "all",
+              snapshotOnly: false,
+              marketListing: null,
+              unreadMarketIds: new Set(),
+              marketCheckedAt: null,
+              pendingPreview: null,
+            })
+          }
+          setMarketError(error)
+        } finally {
+          if (latestRequest === id) setMarketLoading(false)
+        }
       }
+      inFlight = load().finally(() => {
+        if (latestRequest === id) inFlight = null
+      })
+      return inFlight
     },
-    [setMarketError, setMarketListing, setMarketLoading],
+    [setMarketError, setMarketLoading],
   )
+
+  useEffect(() => {
+    // undefined means the vault status is still being resolved.
+    if (session === undefined) return
+    if (!session) {
+      clearMarketScope()
+      return
+    }
+    if (activeScope !== session) {
+      selectScope(session)
+    }
+    let stopped = false
+    let timer: number | undefined
+    const schedule = (delay: number) => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => void check(false), delay)
+    }
+    const check = async (foreground: boolean) => {
+      if (stopped || activeScope !== session || document.hidden) return
+      const state = useExtensionCenterStore.getState()
+      if (state.pendingPreview || state.committing || state.busyIds.length) {
+        schedule(10_000)
+        return
+      }
+      const age = Date.now() - (state.marketCheckedAt ?? 0)
+      const wait = failures
+        ? retryAt - Date.now()
+        : state.snapshotOnly || expired(state.marketCheckedAt)
+          ? 0
+          : (foreground ? FOREGROUND_MS : POLL_MS) - age
+      if (wait > 0) {
+        schedule(foreground && !failures ? POLL_MS - age : wait)
+        return
+      }
+      await refreshMarket()
+      if (!stopped && activeScope === session)
+        schedule(failures ? Math.max(0, retryAt - Date.now()) : POLL_MS)
+    }
+    const wake = () => void check(true)
+    const online = () => {
+      retryAt = 0
+      wake()
+    }
+    window.addEventListener("focus", wake)
+    window.addEventListener("online", online)
+    document.addEventListener("visibilitychange", wake)
+    wake()
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      window.removeEventListener("focus", wake)
+      window.removeEventListener("online", online)
+      document.removeEventListener("visibilitychange", wake)
+    }
+  }, [session, refreshMarket])
 
   /** prepare：下载 + 全量校验，成功后弹信任披露。 */
   const prepareInstall = useCallback(
@@ -65,16 +257,23 @@ export function useMarketController() {
         state.pendingPreview ||
         state.loading ||
         state.marketLoading ||
+        state.snapshotOnly ||
+        state.marketError ||
+        state.marketListing?.missingVerificationKey ||
+        expired(state.marketCheckedAt) ||
         state.error
       )
         return
+      const started = scope
       const key = `${extensionId}@${version}`
       setBusy(key, true)
       try {
         const preview = await prepareMarketInstall(extensionId, version)
-        setPendingPreview(preview)
+        if (scope === started) setPendingPreview(preview)
+        else await cancelMarketInstall(preview.reviewId)
       } catch (rawError) {
-        toast.error(translateError(t, rawError, t("extensionCenter.market.prepareFailed")))
+        if (scope === started)
+          toast.error(translateError(t, rawError, t("extensionCenter.market.prepareFailed")))
       } finally {
         setBusy(key, false)
       }
@@ -84,11 +283,22 @@ export function useMarketController() {
 
   /** commit：信任确认后落位。 */
   const confirmInstall = useCallback(
-    async (reviewed: typeof pendingPreview) => {
-      const preview = useExtensionCenterStore.getState().pendingPreview
+    async (reviewed: typeof pendingPreview, claimAccepted = false) => {
+      const {
+        pendingPreview: preview,
+        marketCheckedAt,
+        marketError,
+        marketLoading,
+      } = useExtensionCenterStore.getState()
       if (
+        marketLoading ||
+        useExtensionCenterStore.getState().snapshotOnly ||
+        marketError ||
+        expired(marketCheckedAt) ||
+        useExtensionCenterStore.getState().marketListing?.missingVerificationKey ||
         !preview?.requirements ||
         reviewed !== preview ||
+        (preview.claimRequired && !claimAccepted) ||
         preview.requirements.version !== preview.version ||
         useExtensionCenterStore.getState().committing
       )
@@ -96,10 +306,18 @@ export function useMarketController() {
       const current = useExtensionCenterStore
         .getState()
         .items.find((item) => item.id === preview.id)
+      const started = scope
       setCommitting(true)
       setBusy(preview.id, true)
       try {
-        await commitMarketInstall(preview.id, preview.version, reviewed === preview)
+        await commitMarketInstall(
+          preview.id,
+          preview.version,
+          reviewed === preview,
+          preview.reviewId,
+          claimAccepted,
+        )
+        if (scope !== started) return
         toast.success(
           !current
             ? t("extensionCenter.market.toastInstalled")
@@ -109,14 +327,18 @@ export function useMarketController() {
         )
         setPendingPreview(null)
         try {
-          setItems(await listInstalledExtensions())
+          const items = await listInstalledExtensions()
+          if (scope !== started) return
+          setItems(items)
           useExtensionCenterStore.getState().setError(null)
         } catch (error) {
+          if (scope !== started) return
           useExtensionCenterStore.getState().setError(parseCommandError(error))
           toast.error(t("extensionCenter.loadFailed"))
         }
-        void refreshMarket()
+        if (scope === started) void refreshMarket()
       } catch (rawError) {
+        if (scope !== started) return
         setPendingPreview(null)
         toast.error(translateError(t, rawError, t("extensionCenter.market.commitFailed")))
       } finally {
@@ -128,14 +350,35 @@ export function useMarketController() {
   )
 
   const cancelInstall = useCallback(() => {
-    if (!useExtensionCenterStore.getState().committing) setPendingPreview(null)
-  }, [setPendingPreview])
+    const state = useExtensionCenterStore.getState()
+    if (!pendingPreview || state.pendingPreview !== pendingPreview || state.committing) return
+    const started = scope
+    setPendingPreview(null)
+    void cancelMarketInstall(pendingPreview.reviewId).catch(() => {
+      if (scope === started) toast.error(t("extensionCenter.market.cancelPreviewFailed"))
+    })
+  }, [pendingPreview, setPendingPreview, t])
 
+  const sameScope = session === undefined || (session && session === activeScope)
   return {
-    marketListing,
+    collection: sameScope ? collection : emptyCollection(),
+    collectionView: sameScope ? collectionView : ("all" as const),
+    toggleFavorite,
+    recordOpened,
+    setCollectionView,
+    markViewed,
+    unreadMarketIds: sameScope ? unreadMarketIds : new Set<string>(),
+    checkedAt: sameScope ? checkedAt : null,
+    readOnly:
+      !sameScope ||
+      snapshotOnly ||
+      !!marketError ||
+      !!marketListing?.missingVerificationKey ||
+      expired(checkedAt),
+    marketListing: sameScope ? marketListing : null,
     marketLoading,
     marketError,
-    pendingPreview,
+    pendingPreview: sameScope ? pendingPreview : null,
     committing,
     busyIds,
     refreshMarket,

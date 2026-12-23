@@ -102,6 +102,15 @@ pub fn extract_extension_zip(
     target_dir: &Path,
     limits: &ExtractLimits,
 ) -> AppResult<()> {
+    extract_with_capacity(zip_path, target_dir, limits, super::capacity::available)
+}
+
+pub(super) fn extract_with_capacity(
+    zip_path: &Path,
+    target_dir: &Path,
+    limits: &ExtractLimits,
+    capacity: impl FnOnce(&Path) -> AppResult<u64>,
+) -> AppResult<()> {
     // 目标目录：不存在 → 创建；存在 → 必须为空。
     if target_dir.exists() {
         let empty = fs::read_dir(target_dir)
@@ -135,6 +144,22 @@ pub fn extract_extension_zip(
         )));
     }
 
+    let available = capacity(&canonical_root)?;
+    // Data descriptors can prevent the ZIP library from computing a total.
+    // In that case the central directory still exposes each declared size.
+    let needed = match archive.decompressed_size() {
+        Some(bytes) => {
+            u64::try_from(bytes).map_err(|_| AppError::forbidden_path("ZIP size overflow"))?
+        }
+        None => (0..archive.len()).try_fold(0u64, |sum, index| {
+            let entry = archive
+                .by_index_raw(index)
+                .map_err(|_| AppError::forbidden_path("Invalid ZIP directory"))?;
+            sum.checked_add(entry.size())
+                .ok_or_else(|| AppError::forbidden_path("ZIP size overflow"))
+        })?,
+    };
+    super::capacity::require(available, needed)?;
     let mut total_bytes: u64 = 0;
     for index in 0..archive.len() {
         let entry = archive

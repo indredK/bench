@@ -27,7 +27,7 @@ struct Asset {
     source: String,
     license: String,
 }
-#[derive(Deserialize, Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
 struct Plan {
     id: String,
     tag: String,
@@ -37,14 +37,14 @@ struct Plan {
     zh: String,
     en: String,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct Catalog {
     tag: String,
     assets: Vec<Asset>,
     #[serde(skip)]
     plugins: BTreeMap<String, Plan>,
 }
-fn catalog() -> AppResult<Catalog> {
+fn load_assets() -> AppResult<Catalog> {
     let raw = include_bytes!("runtime/assets.json");
     let key = VerifyingKey::from_bytes(include_bytes!("runtime/assets.pub"))
         .map_err(|_| AppError::internal("Invalid runtime key"))?;
@@ -57,7 +57,29 @@ fn catalog() -> AppResult<Catalog> {
         serde_json::from_slice(raw).map_err(|_| AppError::internal("Invalid runtime catalog"))?;
     let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     c.assets.retain(|a| a.target == "any" || a.target == target);
-    if let Ok(entries) = fs::read_dir(root()?.with_file_name("runtime-registry")) {
+    Ok(c)
+}
+
+// The embedded, signed assets cannot change during a process lifetime. Keep
+// mutable plugin declarations out of this cache and reload them on each status.
+fn assets() -> AppResult<&'static Catalog> {
+    static EMBEDDED: OnceLock<AppResult<Catalog>> = OnceLock::new();
+    EMBEDDED
+        .get_or_init(load_assets)
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn catalog() -> AppResult<Catalog> {
+    catalog_at(&root()?.with_file_name("runtime-registry"))
+}
+
+fn catalog_at(base: &Path) -> AppResult<Catalog> {
+    let mut c = assets()?.clone();
+    if base.is_symlink() {
+        return Ok(c);
+    }
+    if let Ok(entries) = fs::read_dir(base) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_none_or(|x| x != "json") || path.is_symlink() {
@@ -67,7 +89,9 @@ fn catalog() -> AppResult<Catalog> {
                 .map_err(AppError::from)
                 .and_then(|v| decode(&v, &c.tag))
             {
-                c.plugins.insert(plan.id.clone(), plan);
+                if path.file_stem().and_then(|s| s.to_str()) == Some(plan.id.as_str()) {
+                    c.plugins.insert(plan.id.clone(), plan);
+                }
             }
         }
     }
@@ -96,35 +120,63 @@ fn decode(bytes: &[u8], tag: &str) -> AppResult<Plan> {
     Ok(plan)
 }
 pub(super) fn remember(entry: &super::registry::RegistryEntry) -> AppResult<()> {
+    remember_at(&root()?.with_file_name("runtime-registry"), entry)
+}
+
+fn remember_at(base: &Path, entry: &super::registry::RegistryEntry) -> AppResult<()> {
     let missing = || AppError::invalid_input("Missing or stale runtime declaration");
     let desc = entry.description.as_ref().ok_or_else(missing)?;
     let notice = desc.requirements.as_ref().ok_or_else(missing)?;
     let data = serde_json::to_vec(&desc.runtime).map_err(|_| missing())?;
-    let c = catalog()?;
-    let plan = decode(&data, &c.tag)?;
+    let plan = decode(&data, &assets()?.tag)?;
     if plan.id != entry.id
+        || !entry
+            .versions
+            .iter()
+            .any(|v| v.version == plan.version && !v.yanked)
         || plan.version != notice.version
         || plan.zh != notice.zh
         || plan.en != notice.en
     {
         return Err(missing());
     }
-    let base = root()?.with_file_name("runtime-registry");
-    fs::create_dir_all(&base)?;
+    // All production callers hold SETTINGS_WRITE. Commit the historical record
+    // before changing the active pointer, so a failed write can be retried.
     let saved = base.join("versions");
+    if base.is_symlink() || saved.is_symlink() {
+        return Err(missing());
+    }
     fs::create_dir_all(&saved)?;
     let record = saved.join(format!("{}-{}.json", plan.id, plan.version));
-    if !record.exists() {
-        fs::write(record, &data)?;
-    }
     let path = base.join(format!("{}.json", plan.id));
-    if fs::read(&path).ok().as_deref() != Some(&data) {
-        let tmp = base.join(uuid::Uuid::new_v4().to_string());
-        fs::write(&tmp, data)?;
-        fs::rename(tmp, path)?;
+    let mut pending = Vec::new();
+    for file in [&record, &path] {
+        if file.is_symlink() {
+            return Err(missing());
+        }
+        match fs::read(file) {
+            Ok(raw) if raw == data => continue,
+            Ok(raw) => {
+                if let Ok(old) = decode(&raw, &plan.tag) {
+                    if old.id != plan.id
+                        || (file == &record && old.version != plan.version)
+                        || (old.version == plan.version && old != plan)
+                    {
+                        return Err(missing());
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        pending.push(file);
+    }
+    for file in pending {
+        crate::persistence::atomic_write(file, &data)?;
     }
     Ok(())
 }
+
 fn root() -> AppResult<&'static PathBuf> {
     ROOT.get()
         .ok_or_else(|| AppError::internal("Runtime storage unavailable"))
@@ -202,17 +254,90 @@ pub(crate) fn library(id: &str) -> AppResult<PathBuf> {
     Ok(dir)
 }
 fn plan_for(c: &Catalog, extension_id: &str, version: &str) -> Option<Plan> {
-    let record = root().ok().map(|r| {
-        r.with_file_name("runtime-registry")
-            .join("versions")
-            .join(format!("{extension_id}-{version}.json"))
-    });
-    let saved = record
-        .and_then(|p| fs::read(p).ok())
-        .and_then(|v| decode(&v, &c.tag).ok());
+    plan_for_at(
+        &root().ok()?.with_file_name("runtime-registry"),
+        c,
+        extension_id,
+        version,
+    )
+}
+fn plan_for_at(base: &Path, c: &Catalog, extension_id: &str, version: &str) -> Option<Plan> {
+    if !super::manifest::is_valid_extension_id(extension_id)
+        || !super::manifest::is_valid_semver(version)
+    {
+        return None;
+    }
+    let record = base
+        .join("versions")
+        .join(format!("{extension_id}-{version}.json"));
+    if base.is_symlink() || base.join("versions").is_symlink() || record.is_symlink() {
+        return None;
+    }
+    let saved = fs::read(record).ok().and_then(|v| decode(&v, &c.tag).ok());
     saved
         .or_else(|| c.plugins.get(extension_id).cloned())
         .filter(|p| p.id == extension_id && p.version == version)
+}
+
+#[cfg(test)]
+pub(super) fn verify_history(
+    base: &Path,
+    old: &super::registry::RegistryEntry,
+    new: &super::registry::RegistryEntry,
+) {
+    fs::create_dir(base).expect("choose an unused directory for runtime records");
+    let id = &old.id;
+    assert_eq!(id, &new.id);
+    let first = &old.versions[0].version;
+    let last = &new.versions[0].version;
+    assert_ne!(first, last);
+    remember_at(base, old).unwrap();
+    let before = catalog_at(base).unwrap();
+    assert_eq!(before.plugins[id].version, *first);
+    let baseline = plan_for_at(base, &before, id, first).unwrap();
+    // A failure to record the next version must not replace the active plan.
+    let blocked = base.join("versions").join(format!("{id}-{last}.json"));
+    fs::create_dir(&blocked).unwrap();
+    assert!(remember_at(base, new).is_err());
+    assert_eq!(catalog_at(base).unwrap().plugins[id].version, *first);
+    fs::rename(&blocked, base.join("blocked-write")).unwrap();
+    let active = base.join(format!("{id}.json"));
+    fs::rename(&active, base.join("original")).unwrap();
+    fs::create_dir(&active).unwrap();
+    assert!(remember_at(base, new).is_err());
+    assert!(!blocked.exists());
+    fs::rename(&active, base.join("blocked-active")).unwrap();
+    fs::rename(base.join("original"), &active).unwrap();
+    let mut yanked = new.clone();
+    yanked.versions[0].yanked = true;
+    assert!(remember_at(base, &yanked).is_err());
+    assert!(!blocked.exists());
+    for _ in 0..2 {
+        remember_at(base, new).unwrap();
+    }
+    let after = catalog_at(base).unwrap();
+    assert_eq!(after.plugins[id].version, *last);
+    assert!(plan_for_at(base, &after, id, first).as_ref() == Some(&baseline));
+    assert!(plan_for_at(base, &after, id, last).as_ref() == after.plugins.get(id));
+    fs::write(&blocked, b"truncated").unwrap();
+    remember_at(base, new).unwrap();
+    assert_eq!(fs::read(&blocked).unwrap(), fs::read(&active).unwrap());
+    let mut changed = new.clone();
+    changed
+        .description
+        .as_mut()
+        .unwrap()
+        .requirements
+        .as_mut()
+        .unwrap()
+        .en
+        .push('!');
+    assert!(remember_at(base, &changed).is_err());
+    assert_eq!(catalog_at(base).unwrap().plugins[id].version, *last);
+    assert_eq!(fs::read_dir(base.join("versions")).unwrap().count(), 2);
+    println!(
+        "Runtime plans verified: {first} and {last}; failed write, retry and history reload passed"
+    );
 }
 /// Installed optional Python libraries the plugin's signed plan declares. Missing
 /// optional assets are skipped so the plugin still starts without them.
@@ -340,16 +465,10 @@ fn users(c: &Catalog, id: &str) -> AppResult<Vec<String>> {
         if !super::manifest::is_valid_semver(version) {
             return Err(AppError::invalid_input("Invalid installed version"));
         }
-        let record = root()?
-            .with_file_name("runtime-registry")
-            .join("versions")
-            .join(format!("{plugin}-{version}.json"));
-        let saved = fs::read(record).ok().and_then(|v| decode(&v, &c.tag).ok());
-        let plan = saved
+        let plan = plan_for(c, &plugin, version);
+        if plan
             .as_ref()
-            .or_else(|| c.plugins.get(&plugin))
-            .filter(|p| p.id == plugin && p.version == version);
-        if plan.is_some_and(|p| p.required.iter().any(|r| r == id))
+            .is_some_and(|p| p.required.iter().any(|r| r == id))
             || (plan.is_none() && doc["distribution"] == "market")
         {
             used.push(plugin)
@@ -456,7 +575,9 @@ fn progress(view: &tauri::Webview, a: &Asset, stage: &str, received: u64) {
 async fn download(app: &AppHandle, view: &tauri::Webview, tag: &str, a: &Asset) -> AppResult<()> {
     let (_, token) = super::private_vault::resolve_active_market_credentials(app).await?;
     let file = cache(a)?;
-    fs::create_dir_all(root()?.with_file_name("runtime-cache"))?;
+    let cache_dir = root()?.with_file_name("runtime-cache");
+    fs::create_dir_all(&cache_dir)?;
+    super::capacity::require(super::capacity::available(&cache_dir)?, a.bytes)?;
     let url=format!("https://github.com/kindred-plugin-market/kindred-runtime-market/releases/download/{tag}/{}",a.file);
     let mut response = market::download_market_asset_response(
         &url,
@@ -677,4 +798,18 @@ pub async fn ext_runtime(
     tokio::task::spawn_blocking(move || status(&c))
         .await
         .map_err(|e| AppError::internal(e.to_string()))?
+}
+
+#[test]
+fn runtime_rejects_damaged_declarations_and_invalid_lookup_keys() {
+    let catalog = assets().unwrap();
+    for malformed in [
+        b"truncated".as_slice(),
+        br#"{"payload":"{}","signature":[]}"#,
+    ] {
+        assert!(decode(malformed, &catalog.tag).is_err());
+    }
+    let base = Path::new(".");
+    assert!(plan_for_at(base, catalog, "../plugin", "1.0.0").is_none());
+    assert!(plan_for_at(base, catalog, "plugin", "../version").is_none());
 }

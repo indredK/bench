@@ -446,3 +446,21 @@ pnpm run check:docs
 ### 9.3 双平台
 
 macOS 与 Windows runner 必须同时全绿（P3.2 起）。本机 macOS 编译通过**不能替代**双平台验证（[coding-standards.md §7.4.1](../how-to/coding-standards.md)）。
+
+### 单活来源与安装确认补充
+
+桌面安装预览返回 reviewId、sourceLocation、claimRequired。提交额外携带 reviewId 和 claimAccepted，旧预览不能继续使用。reviewId 是进程内一次性标识，锁定、来源切换、另一次预览都使旧确认失效。未绑定的本机旧安装仅允许用户明确认领。来源不同时拒绝覆盖。安装收据由宿主持有，保存来源标识、基址摘要、插件 ID、版本、ZIP 摘要、渠道和可验证的签名者引用。未验证签名者时留空。仅扩展本地 IPC 与记录，不更改 v1 目录和 manifest。
+
+桌面 ext_private_vault_status 解锁时提供 marketScope，形如 缓存代次:来源UUID:请求代次，供界面丢弃晚到响应。锁定时不提供可用范围。字段不能用于授权。目录请求仅在同来源、同代次、同请求地址与相同认证状态下复用会话 ETag，304 缺匹配快照时不得当作成功。锁定、移除来源或修改市场凭据时清除全部缓存和预览。同一解锁会话内切换来源会清除预览，最多保留四个来源的内存快照。切回时重新校验前只读。旧格式范围只供请求隔离，不参与切源缓存。
+
+新收据另存 official 及 manifestHash。打开已绑定插件时按收据复核版本与规范化清单摘要，按原安装通道选择信任策略。有签名者绑定时比对当前配置的公钥文本摘要并强制验签。已有无收据安装在认领之前沿用原打开策略。自定义地址即使与内置地址文本相同也不使用内置源凭据或免签策略。提交时重取目录并校验所审阅条目未改变。
+
+自定义来源移除分为 ext_private_vault_removal_preview(location) 与 ext_private_vault_remove_source(reviewed)。预览包含来源 ID、位置、代次和已安装且收据绑定的插件 ID。确认时重新计算并完整比对，不接受旧会话或变更后的清单。只移除自定义源，移除当前源回到默认源。地址摘要与来源 ID 保留以恢复原绑定，凭据清除是独立动作。不能再通过提交空地址移除已有源。
+
+ext_private_vault_probe_source(location) 仅匿名检查自定义 HTTPS 目录，返回 reviewId、location、schemaVersion、pluginCount、configuredKeyDigest。新地址调用 ext_private_vault_configure 时带 sourceReview，旧地址无需重传。预检不授予安装权限，公钥摘要为本地配置文本的 SHA-256。MarketListing.missingVerificationKey 表示缺公钥，MarketExtensionDto.claimRequired 标示本地安装尚无收据。自定义源的吊销只对其已绑定安装产生禁用副作用。
+
+市场安装预览增加 catalogRevision（UTF-8 目录原文字节的 SHA-256）、packageSha256、platforms、hostRequirement、payloadBytes（不含清单和运行时的文件字节）与 addedCommands。后者为 null 时旧安装权限未经验证，空数组表示没有新增命令。确认时执行目录和本地安装状态复核。原文格式变化也会使旧预览失效。摘要只标识内容，不作为授权证据。
+
+### 可选搜索元数据
+
+v1 目录允许在 description.discovery 提供 version、sha256、platforms、aliases、tags、categories。生产者核对实际发行清单，平台仅为 macos、windows 的非空去重子集。后三项各最多 16 个非空短文本，每个至多 64 个 Unicode 码点。与未撤回版本及 ZIP 摘要匹配后用于查找和展示。元数据缺失或无效时保留基础目录。列表与安装预检可提前提示不支持的系统，最终判断仍以产物清单为准。此对象不进入 v2 插件清单。

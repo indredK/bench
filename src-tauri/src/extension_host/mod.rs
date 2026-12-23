@@ -15,17 +15,24 @@
 //! - [commands]：IPC 命令面（list/open/enable/uninstall/data_dir + P4 market）。
 
 pub mod acl;
+mod activation;
 pub mod assets;
 pub mod audit;
 pub mod bundle;
+mod capacity;
 pub mod commands;
+pub mod dev_and_packs;
+pub mod encrypted_v2;
 pub mod extraction;
+pub mod host_workflows;
 pub mod integrity;
+pub mod lifecycle;
 pub mod manifest;
 pub mod market;
 pub mod private_vault;
 pub mod records;
 pub mod registry;
+pub mod roadmap_commands;
 pub mod runtime;
 pub mod sidecar;
 pub mod signature;
@@ -58,8 +65,11 @@ pub struct ExtensionRootState(pub ExtensionRootSlot);
 pub fn init_extension_root<R: Runtime>(app: &AppHandle<R>, slot: &ExtensionRootSlot) {
     match app.path().app_data_dir() {
         Ok(dir) => {
+            let ext_root = dir.join(EXT_DIR_NAME);
+            let _ = lifecycle::InstallJournal::new(&dir.join("extension-records"))
+                .recover_all(&ext_root);
             let _ = runtime::ROOT.set(dir.join("runtimes"));
-            let _ = slot.set(dir.join(EXT_DIR_NAME));
+            let _ = slot.set(ext_root);
         }
         Err(e) => {
             eprintln!("[extension_host] resolve app data dir failed: {e}");

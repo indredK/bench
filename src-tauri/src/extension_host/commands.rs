@@ -34,7 +34,7 @@ use super::{
     assets::EXT_DIR_NAME,
     audit::{self, AuditEvent},
     integrity,
-    manifest::{ExtensionDistribution, ExtensionManifest, EXT_DISABLED_MARKER, MANIFEST_FILE},
+    manifest::{ExtensionDistribution, ExtensionManifest, MANIFEST_FILE},
     records, registry, signature,
     url::{extension_url, extension_window_label},
     EXT_DATA_DIR_NAME,
@@ -89,6 +89,10 @@ pub const EXT_ERROR_CAPTURE_SCRIPT: &str = r#"(() => {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionSummary {
+    pub revoked: bool,
+    pub platforms: Vec<String>,
+    pub description_en: Option<String>,
+    pub description_zh: Option<String>,
     pub id: String,
     pub version: String,
     pub display_zh: String,
@@ -138,7 +142,7 @@ pub(crate) fn extension_data_dir(app: &AppHandle, extension_id: &str) -> AppResu
 ///
 /// canonical 文本是 market 签名的验签对象（spec §4.1）：删 `signature` 字段、
 /// 键升序、紧凑 JSON —— **不是** manifest 文件原样字节。
-fn read_manifest(dir: &Path) -> AppResult<(ExtensionManifest, String)> {
+pub(super) fn read_manifest(dir: &Path) -> AppResult<(ExtensionManifest, String)> {
     let path = dir.join(MANIFEST_FILE);
     let text = fs::read_to_string(&path)
         .map_err(|e| AppError::not_found(format!("read {}: {e}", path.display())))?;
@@ -155,11 +159,13 @@ pub fn ext_list_installed(app: AppHandle) -> AppResult<Vec<ExtensionSummary>> {
     let entries = match fs::read_dir(&root) {
         Ok(entries) => entries,
         // 首次启动目录不存在：返回空列表而非报错。
-        Err(_) => return Ok(summaries),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(summaries),
+        Err(e) => return Err(e.into()),
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry?;
         let path = entry.path();
-        if !path.is_dir() || entry.file_name().to_string_lossy().starts_with('.') {
+        if !entry.file_type()?.is_dir() || entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
         let (manifest, _canonical) = match read_manifest(&path) {
@@ -174,15 +180,22 @@ pub fn ext_list_installed(app: AppHandle) -> AppResult<Vec<ExtensionSummary>> {
         };
         // 平台门控（P5，spec §3.1 platforms）：声明不含当前支持平台的插件不出现在
         // 已装列表（能力判定由宿主做，renderer 不自行决定 —— D-007）。
-        if !manifest.supports_host_platform() {
+        if entry.file_name() != manifest.id.as_str() || !manifest.supports_host_platform() {
             continue;
         }
-        let enabled = !path.join(EXT_DISABLED_MARKER).exists();
+        let state = super::activation::state(&path)?;
+        let enabled = state == super::activation::State::Enabled;
         let compatible = manifest.satisfies_engines(&app.package_info().version.to_string());
         // display.zh 可选（v2 起）：缺失回退 en。先取展示名再移动其余字段。
         let display_en = manifest.display_name("en").to_string();
         let display_zh = manifest.display_name("zh").to_string();
         summaries.push(ExtensionSummary {
+            revoked: state == super::activation::State::Revoked,
+            platforms: manifest
+                .platforms
+                .unwrap_or_else(|| vec!["macos".into(), "windows".into()]),
+            description_en: manifest.description.as_ref().map(|d| d.en.clone()),
+            description_zh: manifest.description.and_then(|d| d.zh),
             id: manifest.id,
             version: manifest.version,
             display_zh,
@@ -228,8 +241,10 @@ fn verify_extension_for_open(
                 manifest.id, manifest.engines.bench
             )));
         }
-        let official_source = registry::is_official_registry(&registry::registry_base_url()?);
-        if !official_source {
+        if let Some(receipt) = records::Receipt::read(app, extension_id)? {
+            receipt.verify_open(&manifest, &canonical_text)?;
+        } else if !registry::is_official_registry(&registry::registry_base_url()?) {
+            // Preserve the old opening path until an existing installation has been claimed.
             signature::verify_distribution_signature(&manifest, &canonical_text)?;
         }
         integrity::verify_bundle_integrity(&dir, &manifest)?;
@@ -253,7 +268,11 @@ fn verify_extension_for_open(
         }
     };
 
-    if dir.join(EXT_DISABLED_MARKER).exists() {
+    let state = super::activation::state(&dir)?;
+    if state == super::activation::State::Revoked {
+        return Err(AppError::new("EXTENSION_REVOKED", "Revoked by registry"));
+    }
+    if state != super::activation::State::Enabled {
         return Err(AppError::invalid_input(format!(
             "extension `{}` is disabled",
             manifest.id
@@ -285,6 +304,7 @@ pub fn ext_open_embedded(
     locale: Option<String>,
     bounds: EmbeddedBounds,
 ) -> AppResult<String> {
+    let _activation = super::activation::guard()?;
     let (manifest, _dir) = verify_extension_for_open(&app, &extension_id)?;
     let label = extension_window_label(&manifest.id);
     let url = extension_url(&manifest.id, &manifest.entry.index)?;
@@ -379,6 +399,7 @@ pub fn ext_embed_close(app: AppHandle, extension_id: String) -> AppResult<()> {
 /// 打开插件窗口（label `ext-<id>`），返回窗口 label（独立弹窗模式，供「弹出独立窗口」使用）。
 #[tauri::command]
 pub fn ext_open(app: AppHandle, extension_id: String, locale: Option<String>) -> AppResult<String> {
+    let _activation = super::activation::guard()?;
     let (manifest, _dir) = verify_extension_for_open(&app, &extension_id)?;
 
     let label = extension_window_label(&manifest.id);
@@ -424,6 +445,7 @@ pub fn ext_open(app: AppHandle, extension_id: String, locale: Option<String>) ->
 #[tauri::command]
 pub fn ext_uninstall(app: AppHandle, extension_id: String) -> AppResult<()> {
     let _guard = super::mutation_guard()?;
+    let _activation = super::activation::guard()?;
     let dir = extension_dir(&app, &extension_id)?;
     // 仅允许删除合法插件目录（防止误删任意路径）。
     let (manifest, _canonical) = read_manifest(&dir)?;
@@ -437,19 +459,9 @@ pub fn ext_uninstall(app: AppHandle, extension_id: String) -> AppResult<()> {
     if let Some(parent) = marker.parent() {
         fs::create_dir_all(parent).map_err(|e| AppError::io(e.to_string()))?;
     }
-    if let Some(existing) = app.get_webview_window(extension_window_label(&extension_id).as_str()) {
-        existing
-            .destroy()
-            .map_err(|e| AppError::internal(format!("close extension: {e}")))?;
-    }
-    if let Some(embedded) = app.get_webview(extension_window_label(&extension_id).as_str()) {
-        if embedded.window().label() == "main" {
-            let _ = embedded.close();
-        }
-    }
-    super::sidecar::stop_service_by_id(&extension_id);
-    acl::revoke_extension_permissions(&extension_id);
+    stop_extension(&app, &extension_id)?;
     retire_bundle(&dir, &marker)?;
+    super::activation::retired(&dir);
     // 产物已删除；水位清理失败不阻断卸载（仅记录）。
     if let Err(error) = records::clear_record(&app, &extension_id) {
         eprintln!("[extension_host] clear version record for `{extension_id}` failed: {error}");
@@ -464,10 +476,30 @@ pub fn ext_uninstall(app: AppHandle, extension_id: String) -> AppResult<()> {
     Ok(())
 }
 
+pub(super) fn stop_extension(app: &AppHandle, id: &str) -> AppResult<()> {
+    acl::revoke_extension_permissions(id);
+    super::sidecar::stop_service_by_id(id);
+    let label = extension_window_label(id);
+    if let Some(existing) = app.get_webview_window(&label) {
+        existing
+            .destroy()
+            .map_err(|_| AppError::internal("Could not close plugin window"))?;
+    }
+    if let Some(embedded) = app.get_webview(&label) {
+        if embedded.window().label() == "main" {
+            embedded
+                .close()
+                .map_err(|_| AppError::internal("Could not close embedded plugin"))?;
+        }
+    }
+    Ok(())
+}
+
 /// 启用/禁用插件（以 `.disabled` 标记实现；禁用时关闭已开窗口），返回新状态。
 #[tauri::command]
 pub fn ext_set_enabled(app: AppHandle, extension_id: String, enabled: bool) -> AppResult<bool> {
     let _guard = super::mutation_guard()?;
+    let _activation = super::activation::guard()?;
     let dir = extension_dir(&app, &extension_id)?;
     // id 合法性之外再确认插件存在（manifest 可读）。
     let (manifest, _canonical) = read_manifest(&dir)?;
@@ -477,25 +509,9 @@ pub fn ext_set_enabled(app: AppHandle, extension_id: String, enabled: bool) -> A
             manifest.id
         )));
     }
-    let marker = dir.join(EXT_DISABLED_MARKER);
-    if enabled {
-        if marker.exists() {
-            fs::remove_file(&marker).map_err(|e| AppError::io(format!("remove marker: {e}")))?;
-        }
-    } else {
-        fs::write(&marker, "").map_err(|e| AppError::io(format!("write marker: {e}")))?;
-        super::sidecar::stop_service_by_id(&extension_id);
-        acl::revoke_extension_permissions(&extension_id);
-        if let Some(existing) =
-            app.get_webview_window(extension_window_label(&extension_id).as_str())
-        {
-            let _ = existing.close();
-        }
-        if let Some(embedded) = app.get_webview(extension_window_label(&extension_id).as_str()) {
-            if embedded.window().label() == "main" {
-                let _ = embedded.close();
-            }
-        }
+    super::activation::manual(&dir, enabled)?;
+    if !enabled {
+        stop_extension(&app, &extension_id)?;
     }
     audit::record(
         &app,

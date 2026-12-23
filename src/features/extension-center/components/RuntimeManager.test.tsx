@@ -44,3 +44,30 @@ it("reports real download bytes for the requested runtime and releases its liste
   expect(off).toHaveBeenCalledOnce()
   expect(proceed).toHaveBeenCalledWith("demo", "1")
 })
+
+it("counts verified reuse and cache separately, leaving missing package size unknown", async () => {
+  const rows = ["python", "services", "ffmpeg"].map((id, index) => ({
+    asset: { id, version: "1", bytes: 100 * (index + 1) },
+    ready: index === 0,
+    cached: index === 1,
+    size: 100,
+    users: [],
+  }))
+  const report = {
+    plugins: { demo: { version: "1", required: ["python", "services"], optional: ["ffmpeg"] } },
+    rows,
+  } as unknown as Awaited<ReturnType<typeof manageRuntime>>
+  vi.mocked(manageRuntime).mockResolvedValueOnce(report)
+  const props = { request: { id: "demo", version: "1" }, close: vi.fn(), proceed: vi.fn() }
+  const view = render(<RuntimeManager {...props} />)
+  const value = (key: string) =>
+    screen.getByText("extensionCenter.runtime." + key).nextElementSibling?.textContent
+  await screen.findByText("extensionCenter.runtime.netBytes")
+  expect(value("netBytes")).toBe("extensionCenter.runtime.unknownSize")
+  expect(value("reuseCount")).toBe("1")
+  expect(value("fromCache")).toBe("1")
+  view.rerender(<RuntimeManager {...props} packageBytes={120} />)
+  expect(value("netBytes")).toBe("120 B")
+  fireEvent.click(screen.getByRole("checkbox"))
+  expect(value("netBytes")).toBe("420 B")
+})

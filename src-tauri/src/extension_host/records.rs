@@ -55,8 +55,11 @@ fn read_record_at(root: &Path, extension_id: &str) -> AppResult<Option<String>> 
     match fs::read_to_string(&path) {
         Ok(text) => {
             let version = text.trim().to_string();
-            if version.is_empty() {
-                return Ok(None);
+            if !is_valid_semver(&version) {
+                return Err(AppError::new(
+                    "MARKET_BINDING_CONFLICT",
+                    "Invalid version record",
+                ));
             }
             Ok(Some(version))
         }
@@ -88,7 +91,7 @@ fn record_at(root: &Path, extension_id: &str, version: &str) -> AppResult<()> {
         fs::create_dir_all(parent)
             .map_err(|e| AppError::io(format!("create extension records dir: {e}")))?;
     }
-    fs::write(&path, version)
+    crate::persistence::atomic_write(&path, version.as_bytes())
         .map_err(|e| AppError::io(format!("write extension version record: {e}")))
 }
 
@@ -128,6 +131,191 @@ pub fn record_verified_version<R: Runtime>(
     record_at(&records_root(app)?, extension_id, version)
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Receipt {
+    pub source_id: String,
+    pub location_hash: String,
+    #[serde(default)]
+    pub manifest_hash: Option<String>,
+    #[serde(default)]
+    pub official: bool,
+    pub plugin_id: String,
+    pub version: String,
+    pub sha256: String,
+    pub signer: Option<String>,
+    pub channel: String,
+}
+
+pub(super) fn digest(value: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(value.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl Receipt {
+    fn check_manifest(&self, version: &str, canonical: &str) -> AppResult<()> {
+        if self.version != version
+            || self.channel != "market"
+            || self
+                .manifest_hash
+                .as_ref()
+                .is_some_and(|hash| *hash != digest(canonical))
+        {
+            return Err(AppError::new(
+                "MARKET_BINDING_CONFLICT",
+                "Manifest differs from receipt",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_open(
+        &self,
+        manifest: &super::manifest::ExtensionManifest,
+        canonical: &str,
+    ) -> AppResult<()> {
+        use super::{manifest::ExtensionDistribution, signature};
+        self.check_manifest(&manifest.version, canonical)?;
+        if self.plugin_id != manifest.id || manifest.distribution != ExtensionDistribution::Market {
+            return Err(AppError::new(
+                "MARKET_BINDING_CONFLICT",
+                "Plugin does not match receipt",
+            ));
+        }
+        if self.official && self.signer.is_none() && self.manifest_hash.is_some() {
+            return Ok(());
+        }
+        if let Some(signer) = &self.signer {
+            let key = std::env::var(signature::REGISTRY_PUBKEY_ENV).ok();
+            if key.as_ref().is_none_or(|key| digest(key.trim()) != *signer) {
+                return Err(AppError::new(
+                    "MARKET_BINDING_CONFLICT",
+                    "Publisher key changed",
+                ));
+            }
+            return signature::verify_signature_with(manifest, canonical, key.as_deref(), false);
+        }
+        signature::verify_distribution_signature(manifest, canonical)
+    }
+
+    fn path(&self, root: &Path) -> AppResult<PathBuf> {
+        Ok(record_path(root, &self.plugin_id)?.with_file_name("installation.json"))
+    }
+
+    fn check_previous(&self, previous: &Receipt) -> AppResult<()> {
+        if self.plugin_id != previous.plugin_id
+            || self.source_id != previous.source_id
+            || self.location_hash != previous.location_hash
+            || self.official != previous.official
+            || self.signer != previous.signer
+            || self.channel != previous.channel
+            || (self.version == previous.version && self.sha256 != previous.sha256)
+        {
+            return Err(AppError::new(
+                "MARKET_BINDING_CONFLICT",
+                "Installation source or digest differs.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn read<R: Runtime>(app: &AppHandle<R>, id: &str) -> AppResult<Option<Self>> {
+        Self::read_at(&records_root(app)?, id)
+    }
+
+    fn validate(&self, id: &str) -> AppResult<()> {
+        use super::manifest::is_valid_sha256_hex;
+        if self.plugin_id != id
+            || !is_valid_semver(&self.version)
+            || !is_valid_sha256_hex(&self.sha256)
+            || !is_valid_sha256_hex(&self.location_hash)
+            || self
+                .manifest_hash
+                .as_deref()
+                .is_some_and(|h| !is_valid_sha256_hex(h))
+            || self
+                .signer
+                .as_deref()
+                .is_some_and(|h| !is_valid_sha256_hex(h))
+            || (self.official && self.signer.is_some())
+            || self.channel != "market"
+            || uuid::Uuid::parse_str(&self.source_id).map_or(true, |value| value.is_nil())
+        {
+            return Err(AppError::new(
+                "MARKET_BINDING_CONFLICT",
+                "Invalid installation receipt.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn read_at(root: &Path, id: &str) -> AppResult<Option<Self>> {
+        let path = record_path(root, id)?.with_file_name("installation.json");
+        match fs::read(path) {
+            Ok(bytes) => {
+                let receipt: Self = serde_json::from_slice(&bytes).map_err(|_| {
+                    AppError::new("MARKET_BINDING_CONFLICT", "Invalid installation receipt.")
+                })?;
+                receipt.validate(id)?;
+                Ok(Some(receipt))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(AppError::io(format!("read installation receipt: {e}"))),
+        }
+    }
+
+    pub fn needs_claim<R: Runtime>(&self, app: &AppHandle<R>, installed: bool) -> AppResult<bool> {
+        if let Some(previous) = Self::read(app, &self.plugin_id)? {
+            self.check_previous(&previous)?;
+            Ok(false)
+        } else {
+            Ok(installed)
+        }
+    }
+
+    pub fn persist<R: Runtime>(&self, app: &AppHandle<R>) -> AppResult<()> {
+        self.persist_at(&records_root(app)?)
+    }
+
+    pub(super) fn persist_at(&self, root: &Path) -> AppResult<()> {
+        self.validate(&self.plugin_id)?;
+        if let Some(previous) = Self::read_at(root, &self.plugin_id)? {
+            self.check_previous(&previous)?;
+        }
+        check_monotonic_at(root, &self.plugin_id, &self.version)?;
+        self.write_pair(root, &self.path(root)?)
+    }
+
+    #[cfg(test)]
+    pub(super) fn verify_failed_write(&self, root: &Path, blocked: &Path) -> AppResult<()> {
+        assert!(blocked.is_dir());
+        self.write_pair(root, blocked)
+    }
+
+    fn write_pair(&self, root: &Path, path: &Path) -> AppResult<()> {
+        let previous = read_record_at(root, &self.plugin_id)?;
+        let raw = serde_json::to_vec(self)
+            .map_err(|_| AppError::internal("serialize installation receipt"))?;
+        record_at(root, &self.plugin_id, &self.version)?;
+        if let Err(error) = crate::persistence::atomic_write(path, &raw) {
+            if let Some(old) = previous {
+                crate::persistence::atomic_write(
+                    &record_path(root, &self.plugin_id)?,
+                    old.as_bytes(),
+                )
+                .map_err(|e| AppError::io(format!("restore watermark: {e}")))?;
+            } else {
+                clear_record_at(root, &self.plugin_id)?;
+            }
+            return Err(AppError::io(format!("store installation receipt: {error}")));
+        }
+        Ok(())
+    }
+}
+
 /// 版本单调性检查（P4 market 安装/更新路径调用；spec §6.1 步骤 7）。
 pub fn check_version_monotonic<R: Runtime>(
     app: &AppHandle<R>,
@@ -143,7 +331,14 @@ pub fn removal_marker<R: Runtime>(app: &AppHandle<R>, id: &str) -> AppResult<Pat
 
 /// 清除版本水位（`ext_uninstall` 调用）。
 pub fn clear_record<R: Runtime>(app: &AppHandle<R>, extension_id: &str) -> AppResult<()> {
-    clear_record_at(&records_root(app)?, extension_id)
+    let root = records_root(app)?;
+    let receipt = record_path(&root, extension_id)?.with_file_name("installation.json");
+    match fs::remove_file(receipt) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(AppError::io(format!("clear installation receipt: {e}"))),
+    }
+    clear_record_at(&root, extension_id)
 }
 
 #[cfg(test)]
@@ -232,5 +427,83 @@ mod tests {
             "INVALID_INPUT"
         );
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn persisted_binding_rejects_same_id_from_another_source_and_corrupt_records() {
+        let root = temp_root("binding");
+        let receipt = Receipt {
+            source_id: uuid::Uuid::new_v4().to_string(),
+            location_hash: digest("location"),
+            manifest_hash: Some(digest("manifest")),
+            official: true,
+            plugin_id: "example".into(),
+            version: "1.0.0".into(),
+            sha256: digest("package"),
+            signer: None,
+            channel: "market".into(),
+        };
+        let blocked = root.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        assert!(receipt.verify_failed_write(&root, &blocked).is_err());
+        assert!(read_record_at(&root, "example").unwrap().is_none());
+        receipt.persist_at(&root).unwrap();
+        let mut next = receipt.clone();
+        next.version = "2.0.0".into();
+        next.source_id = uuid::Uuid::new_v4().to_string();
+        assert!(next.persist_at(&root).is_err());
+        next.source_id = receipt.source_id.clone();
+        next.official = false;
+        assert!(next.persist_at(&root).is_err());
+        next.official = true;
+        assert!(next.verify_failed_write(&root, &blocked).is_err());
+        assert_eq!(
+            Receipt::read_at(&root, "example").unwrap().as_ref(),
+            Some(&receipt)
+        );
+        assert_eq!(
+            read_record_at(&root, "example").unwrap().as_deref(),
+            Some("1.0.0")
+        );
+        next.persist_at(&root).unwrap();
+        assert!(receipt.persist_at(&root).is_err());
+        let path = record_path(&root, "example").unwrap();
+        fs::write(&path, b"truncated").unwrap();
+        assert!(next.persist_at(&root).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"truncated");
+        next.sha256.clear();
+        fs::write(
+            next.path(&root).unwrap(),
+            serde_json::to_vec(&next).unwrap(),
+        )
+        .unwrap();
+        assert!(Receipt::read_at(&root, "example").is_err());
+    }
+
+    #[test]
+    fn receipt_blocks_other_sources_and_mutable_releases() {
+        let sample = || Receipt {
+            source_id: "first".into(),
+            location_hash: "loc".into(),
+            manifest_hash: Some(digest("sample")),
+            official: true,
+            plugin_id: "example".into(),
+            version: "1.0.0".into(),
+            sha256: "digest".into(),
+            signer: None,
+            channel: "market".into(),
+        };
+        let old = sample();
+        assert!(old.check_manifest("1.0.0", "sample").is_ok());
+        assert!(old.check_manifest("1.0.1", "sample").is_err());
+        assert!(old.check_manifest("1.0.0", "other").is_err());
+        let mut next = sample();
+        assert!(next.check_previous(&old).is_ok());
+        next.sha256 = "changed".into();
+        assert!(next.check_previous(&old).is_err());
+        next.version = "2.0.0".into();
+        assert!(next.check_previous(&old).is_ok());
+        next.source_id = "second".into();
+        assert!(next.check_previous(&old).is_err());
     }
 }

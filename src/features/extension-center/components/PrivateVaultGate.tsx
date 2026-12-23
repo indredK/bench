@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react"
+import { useRef, useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next"
 import { KeyRound, Lock, ShieldCheck, ShieldAlert } from "lucide-react"
 
@@ -12,7 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import type { PrivateVaultStatus } from "@/lib/tauri/types/extension-center"
+import type {
+  PrivateVaultStatus,
+  SourceProbe,
+  SourceRemoval,
+} from "@/lib/tauri/types/extension-center"
 
 interface PrivateVaultLockScreenProps {
   busy: boolean
@@ -70,11 +74,15 @@ interface PrivateVaultSettingsDialogProps {
   onOpenChange: (open: boolean) => void
   onSaveConfig: (params: {
     registryUrl?: string
+    sourceReview?: string
     token?: string
     clearTokenFlag?: boolean
     updateToken?: string
     clearUpdateToken?: boolean
   }) => Promise<boolean>
+  onProbe?: (location: string) => Promise<SourceProbe | null>
+  onReviewRemoval?: (location: string) => Promise<SourceRemoval | null>
+  onConfirmRemoval?: (reviewed: SourceRemoval) => Promise<boolean>
   onChangePin: (currentPin: string, newPin: string) => Promise<boolean>
 }
 
@@ -85,20 +93,32 @@ export function PrivateVaultSettingsDialog({
   onOpenChange,
   onSaveConfig,
   onChangePin,
+  onProbe,
+  onReviewRemoval,
+  onConfirmRemoval,
 }: PrivateVaultSettingsDialogProps) {
   const { t } = useTranslation()
+  const [removal, setRemoval] = useState<SourceRemoval | null>(null)
+  const probeRequest = useRef(0)
+  const [probe, setProbe] = useState<SourceProbe | null>(null)
   const [registryUrl, setRegistryUrl] = useState(status.registryUrl ?? "")
   const [updateToken, setUpdateToken] = useState("")
   const [token, setToken] = useState("")
   const [currentPin, setCurrentPin] = useState("")
   const [newPin, setNewPin] = useState("")
 
+  const candidate = registryUrl.trim()
+  const needsProbe =
+    !!candidate && candidate !== status.registryUrl && !status.registryUrls?.includes(candidate)
   const handleSave = async () => {
+    if (busy || (needsProbe && !probe)) return
     const ok = await onSaveConfig({
-      registryUrl,
+      registryUrl: needsProbe && probe ? probe.location : registryUrl,
+      ...(needsProbe && probe ? { sourceReview: probe.reviewId } : {}),
       updateToken: updateToken.trim() || undefined,
       token: token.trim() ? token : undefined,
     })
+    setProbe(null)
     if (ok) {
       setUpdateToken("")
       setToken("")
@@ -113,6 +133,52 @@ export function PrivateVaultSettingsDialog({
       setCurrentPin("")
       setNewPin("")
     }
+  }
+
+  if (removal && onConfirmRemoval) {
+    return (
+      <Dialog
+        open={open}
+        onOpenChange={(visible) => {
+          if (!visible && !busy) setRemoval(null)
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{t("extensionCenter.vault.removeSource")}</DialogTitle>
+            <DialogDescription>{t("extensionCenter.vault.removalImpact")}</DialogDescription>
+          </DialogHeader>
+          <code className="break-all">{removal.location}</code>
+          {removal.plugins.length ? (
+            <ul className="list-disc pl-5">
+              {removal.plugins.map((id) => (
+                <li className="break-all" key={id}>
+                  {id}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>{t("extensionCenter.vault.noBindings")}</p>
+          )}
+          <DialogFooter>
+            <Button disabled={busy} variant="outline" onClick={() => setRemoval(null)}>
+              {t("extensionCenter.cancel")}
+            </Button>
+            <Button
+              disabled={busy}
+              variant="destructive"
+              onClick={async () => {
+                const removed = await onConfirmRemoval(removal)
+                if (removed && registryUrl === removal.location) setRegistryUrl("")
+                setRemoval(null)
+              }}
+            >
+              {t("extensionCenter.vault.confirmRemoval")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    )
   }
 
   return (
@@ -148,6 +214,21 @@ export function PrivateVaultSettingsDialog({
                     <code className="block break-all select-text">
                       {new URL("registry.json", url + "/").href}
                     </code>
+                    {id !== "default" &&
+                      id !== "private" &&
+                      onReviewRemoval &&
+                      onConfirmRemoval && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={busy}
+                          aria-label={t("extensionCenter.vault.removeSource") + " " + url}
+                          onClick={async () => setRemoval(await onReviewRemoval(url))}
+                        >
+                          {t("extensionCenter.vault.removeSource")}
+                        </Button>
+                      )}
                   </div>
                 ),
             )}
@@ -161,12 +242,67 @@ export function PrivateVaultSettingsDialog({
               aria-label={t("extensionCenter.vault.registryUrlLabel")}
               list="saved-registry-urls"
               value={registryUrl}
-              onChange={(event) => setRegistryUrl(event.target.value)}
+              onChange={(event) => {
+                probeRequest.current++
+                setProbe(null)
+                setRegistryUrl(event.target.value)
+              }}
               placeholder={t("extensionCenter.vault.registryUrlPlaceholder")}
               disabled={busy}
             />
           </div>
 
+          {needsProbe && onProbe && (
+            <div className="space-y-2 text-xs">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={async () => {
+                  setProbe(null)
+                  const request = ++probeRequest.current
+                  const result = await onProbe(candidate)
+                  if (probeRequest.current === request) setProbe(result)
+                }}
+              >
+                {t("extensionCenter.vault.checkSource")}
+              </Button>
+              {probe && (
+                <div role="status" className="space-y-1 rounded-md border p-3 break-all">
+                  <code>{probe.location}</code>
+                  <p>
+                    {t("extensionCenter.vault.probeResult", {
+                      schema: probe.schemaVersion,
+                      total: probe.pluginCount,
+                    })}
+                  </p>
+                  <p>{t("extensionCenter.vault.probeDigest")}</p>
+                  <code>{probe.catalogRevision}</code>
+                  <p>
+                    {t("extensionCenter.vault.probePublishers", {
+                      total: probe.publisherCount,
+                      missing: probe.unattributedCount,
+                    })}
+                  </p>
+                  <ul>
+                    {probe.publisherSample.map((name, index) => (
+                      <li key={index}>
+                        <bdi>{name}</bdi>
+                      </li>
+                    ))}
+                  </ul>
+                  <p>
+                    {probe.configuredKeyDigest
+                      ? t("extensionCenter.vault.probeKey")
+                      : t("extensionCenter.vault.noProbeKey")}
+                  </p>
+                  {probe.configuredKeyDigest && <code>{probe.configuredKeyDigest}</code>}
+                  <p>{t("extensionCenter.vault.probeNote")}</p>
+                </div>
+              )}
+            </div>
+          )}
           <datalist id="saved-registry-urls">
             {status.registryUrls?.map((url) => (
               <option key={url} value={url} />
@@ -267,7 +403,11 @@ export function PrivateVaultSettingsDialog({
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             {t("extensionCenter.cancel")}
           </Button>
-          <Button type="button" disabled={busy} onClick={() => void handleSave()}>
+          <Button
+            type="button"
+            disabled={busy || (needsProbe && !probe)}
+            onClick={() => void handleSave()}
+          >
             {t("extensionCenter.vault.saveSettings")}
           </Button>
         </DialogFooter>

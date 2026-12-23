@@ -6,14 +6,22 @@ import { Input } from "@/components/ui/input"
 
 const empty = { query: "", updates: false }
 
-export function useCatalogFilter(tab: string) {
-  const [filters, setFilters] = useState<Record<string, typeof empty>>({})
-  const value = filters[tab] ?? empty
+export function useCatalogFilter(tab: string, scope?: string | null) {
+  const [state, setState] = useState<{
+    scope?: string | null
+    filters: Record<string, typeof empty>
+  }>({ scope, filters: {} })
+  // Drop private searches on lock or source change before rendering the new catalog.
+  if (state.scope !== scope) setState({ scope, filters: {} })
+  const value = state.scope === scope ? (state.filters[tab] ?? empty) : empty
   const terms = value.query.trim().toLowerCase().split(/\s+/)
   return {
     ...value,
     active: Boolean(value.query.trim()) || value.updates,
-    change: (next: typeof empty) => setFilters((prev) => ({ ...prev, [tab]: next })),
+    change: (next: typeof empty) =>
+      setState((prev) =>
+        prev.scope === scope ? { scope, filters: { ...prev.filters, [tab]: next } } : prev,
+      ),
     matches: (updatable: boolean, ...fields: (string | null | undefined)[]) => {
       if (value.updates && !updatable) return false
       if (!terms[0]) return true

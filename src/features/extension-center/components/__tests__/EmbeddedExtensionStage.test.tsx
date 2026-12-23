@@ -17,11 +17,12 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh" } }),
 }))
 
-function fixture(activeId: string, count: number) {
+function fixture(activeId: string, count: number, onOpened?: (id: string) => void) {
   return (
     <>
       {activeId && (
         <EmbeddedExtensionStage
+          onOpened={onOpened}
           activeId={activeId}
           openTabs={[]}
           onBack={vi.fn()}
@@ -71,9 +72,12 @@ it("restores only the current tab when mounted beneath a dialog", async () => {
 
 it("reports invalid bundles and allows retrying the current extension", async () => {
   vi.mocked(openEmbeddedExtension).mockRejectedValueOnce({ message: "bundle file size mismatch" })
-  const view = render(fixture("huawei-ai-life", 0))
+  const opened = vi.fn()
+  const view = render(fixture("huawei-ai-life", 0, opened))
   await view.findByText("extensionCenter.embedded.integrityFailed")
+  expect(opened).not.toHaveBeenCalled()
   fireEvent.click(view.getByText("extensionCenter.embedded.retry"))
   await waitFor(() => expect(openEmbeddedExtension).toHaveBeenCalledTimes(2))
   expect(view.queryByRole("alert")).toBeNull()
+  expect(opened).toHaveBeenCalledTimes(1)
 })

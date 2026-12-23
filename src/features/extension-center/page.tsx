@@ -8,6 +8,8 @@ import { FloatingNotice } from "@/components/common/FloatingNotice"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
+  Star,
+  History,
   Store,
   PackageCheck,
   Cpu,
@@ -16,6 +18,7 @@ import {
   Loader2,
   Lock,
   RefreshCw,
+  ShieldCheck,
 } from "lucide-react"
 
 import { DestructiveConfirmDialog } from "@/components/common/DestructiveConfirmDialog"
@@ -32,6 +35,8 @@ import { useExtensionCenterController } from "@/features/extension-center/hooks/
 import { useMarketController } from "@/features/extension-center/hooks/useMarketController"
 import { usePrivateVaultController } from "@/features/extension-center/hooks/usePrivateVaultController"
 import { selectMetadata, useResolvedLocale } from "@/features/extension-center/lib/metadata"
+import { discoveryFields, platformNames } from "./lib/discovery"
+import { selectCollection } from "./lib/collection"
 import { findAvailableUpdates, marketAction } from "@/features/extension-center/lib/versions"
 import { DiagnosticsPanel } from "@/features/extension-center/components/DiagnosticsPanel"
 import { EmbeddedExtensionStage } from "@/features/extension-center/components/EmbeddedExtensionStage"
@@ -49,7 +54,8 @@ import {
 import type { ExtensionSummary } from "@/lib/tauri/types/extension-center"
 
 import { RuntimeManager } from "./components/RuntimeManager"
-type TabKey = "runtime" | "installed" | "market" | "diagnostics"
+import { EncryptedAndTasksPanel } from "./components/EncryptedAndTasksPanel"
+type TabKey = "runtime" | "installed" | "market" | "encrypted" | "diagnostics"
 
 export default function ExtensionCenterPage() {
   const { t } = useTranslation()
@@ -67,7 +73,16 @@ export default function ExtensionCenterPage() {
     committing,
     confirmInstall,
     cancelInstall,
-  } = useMarketController()
+    checkedAt,
+    collection,
+    collectionView,
+    recordOpened,
+    setCollectionView,
+    toggleFavorite,
+    markViewed,
+    unreadMarketIds,
+    readOnly,
+  } = useMarketController(vault.loading ? undefined : (vault.status?.marketScope ?? null))
   const [uninstallTarget, setUninstallTarget] = useState<ExtensionSummary | null>(null)
   const [tab, setTab] = useState<TabKey>("installed")
   const [vaultSettingsOpen, setVaultSettingsOpen] = useState(false)
@@ -79,13 +94,13 @@ export default function ExtensionCenterPage() {
 
   // 解锁后静默拉一次市场目录；锁定或离开页面时隐藏所有嵌入式子 Webview 防止遮挡主界面。
   useEffect(() => {
-    if (unlocked) {
-      void refreshMarket(true)
-    } else {
+    if (!unlocked) {
+      setRequest(null)
+      setOpenEmbeddedIds([])
       setActiveEmbeddedId(null)
       void hideAllEmbeddedExtensions()
     }
-  }, [unlocked, refreshMarket])
+  }, [unlocked])
 
   useEffect(() => {
     if (!activeEmbeddedId) {
@@ -102,7 +117,7 @@ export default function ExtensionCenterPage() {
   const openEmbeddedTabs = useMemo(
     () =>
       openEmbeddedIds
-        .map((id) => items.find((item) => item.id === id))
+        .map((id) => items.find((item) => item.id === id && item.enabled && !item.revoked))
         .filter((item): item is ExtensionSummary => Boolean(item)),
     [openEmbeddedIds, items],
   )
@@ -139,28 +154,48 @@ export default function ExtensionCenterPage() {
     () => findAvailableUpdates(marketListing, installedVersions),
     [marketListing, installedVersions],
   )
-  const repairs = new Set(
-    marketListing?.extensions
-      .filter(
-        (entry) =>
-          marketAction(entry, installedVersions[entry.id]) === "reinstall" &&
-          !marketListing.revokedHits.some((hit) => hit.id === entry.id),
-      )
-      .map((entry) => entry.id),
-  )
+  const repairs = useMemo(() => {
+    const revoked = new Set(marketListing?.revokedHits.map((hit) => hit.id))
+    return new Set(
+      marketListing?.extensions
+        .filter(
+          (entry) =>
+            !entry.claimRequired &&
+            !revoked.has(entry.id) &&
+            marketAction(entry, installedVersions[entry.id]) === "reinstall",
+        )
+        .map((entry) => entry.id),
+    )
+  }, [marketListing, installedVersions])
   const updateCount = Object.keys(updates).length
   const refreshing = marketLoading || loading
-  const filter = useCatalogFilter(tab)
-  const visibleItems = items.filter((item) =>
+  const filter = useCatalogFilter("extensions", vault.status?.marketScope ?? null)
+  const marketScroll = useMemo(
+    () => ({ top: 0 }),
+    [vault.status?.marketScope, filter.query, filter.updates, collectionView],
+  )
+  const discoveryById = useMemo(
+    () => new Map(marketListing?.extensions.map((entry) => [entry.id, entry] as const)),
+    [marketListing],
+  )
+  const visibleItems = selectCollection(items, collection, collectionView).filter((item) =>
     filter.matches(
       Boolean(updates[item.id]),
       item.id,
       item.displayZh,
       item.displayEn,
       item.version,
+      item.descriptionZh,
+      item.descriptionEn,
+      platformNames(item.platforms),
+      ...discoveryFields(discoveryById.get(item.id), item.version),
     ),
   )
-  const extensions = (marketListing?.extensions ?? []).filter((item) =>
+  const extensions = selectCollection(
+    marketListing?.extensions ?? [],
+    collection,
+    collectionView,
+  ).filter((item) =>
     filter.matches(
       Boolean(updates[item.id]),
       item.id,
@@ -169,6 +204,8 @@ export default function ExtensionCenterPage() {
       item.descriptionEn,
       item.descriptionZh,
       item.publisherName,
+      platformNames(item.discovery?.platforms),
+      ...discoveryFields(item),
     ),
   )
   const total = tab === "installed" ? items.length : (marketListing?.extensions.length ?? 0)
@@ -208,7 +245,13 @@ export default function ExtensionCenterPage() {
   ]
   const sourceUrl = sources.find((s) => s.key === activeSource)?.url
   const sourceBusy =
-    vault.busy || refreshing || !!busyIds.length || committing || !!pendingPreview || !!request
+    vault.busy ||
+    vault.loading ||
+    loading ||
+    !!busyIds.length ||
+    committing ||
+    !!pendingPreview ||
+    !!request
   const handleRefresh = () => {
     void refresh()
     void refreshMarket()
@@ -237,6 +280,7 @@ export default function ExtensionCenterPage() {
     return (
       <PageShell>
         <EmbeddedExtensionStage
+          onOpened={recordOpened}
           openTabs={openEmbeddedTabs}
           activeId={activeEmbeddedId}
           onSelectTab={setActiveEmbeddedId}
@@ -264,15 +308,25 @@ export default function ExtensionCenterPage() {
                 label: t("extensionCenter.tabInstalled"),
                 badge: updateCount,
               },
-              { id: "market", icon: <Store />, label: t("extensionCenter.tabMarket") },
+              {
+                id: "market",
+                icon: <Store />,
+                label: t("extensionCenter.tabMarket"),
+                badge: unreadMarketIds.size,
+              },
               { id: "runtime", icon: <Cpu />, label: t("extensionCenter.runtime.title") },
+              {
+                id: "encrypted",
+                icon: <ShieldCheck />,
+                label: t("extensionCenter.tabEncrypted"),
+              },
               { id: "diagnostics", icon: <Activity />, label: t("extensionCenter.tabDiagnostics") },
             ]}
           />
         }
         actions={
           <div className="flex items-center gap-1.5">
-            {tab !== "diagnostics" && tab !== "runtime" && (
+            {tab !== "diagnostics" && tab !== "runtime" && tab !== "encrypted" && (
               <Button
                 variant="outline"
                 size="sm"
@@ -309,11 +363,32 @@ export default function ExtensionCenterPage() {
         }
       />
 
-      {tab !== "diagnostics" && tab !== "runtime" && (
+      {tab !== "diagnostics" && tab !== "runtime" && tab !== "encrypted" && (
         <div className="flex shrink-0 items-center gap-2">
           <div className="min-w-0 flex-1">
             <CatalogToolbar filter={filter} count={count} total={total} />
           </div>
+          {(["favorites", "recent"] as const).map((mode) => {
+            const label = t(
+              mode === "favorites"
+                ? "extensionCenter.market.favorites"
+                : "extensionCenter.market.recent",
+            )
+            const Icon = mode === "favorites" ? Star : History
+            return (
+              <Button
+                key={mode}
+                size="icon-sm"
+                variant={collectionView === mode ? "secondary" : "outline"}
+                aria-label={label}
+                title={label}
+                aria-pressed={collectionView === mode}
+                onClick={() => setCollectionView(collectionView === mode ? "all" : mode)}
+              >
+                <Icon aria-hidden />
+              </Button>
+            )
+          })}
           <Select
             disabled={sourceBusy}
             value={activeSource}
@@ -329,7 +404,7 @@ export default function ExtensionCenterPage() {
                   : saved.includes(value)
                     ? { registrySource: "custom" as const, registryUrl: value }
                     : null
-              if (config && (await vault.configure(config))) await refreshMarket(true)
+              if (config) await vault.configure(config)
             }}
           >
             <SelectTrigger
@@ -351,6 +426,28 @@ export default function ExtensionCenterPage() {
           </Select>
         </div>
       )}
+      {checkedAt && (tab === "installed" || tab === "market") && (
+        <p role="status" className="text-muted-foreground shrink-0 text-xs">
+          {t("extensionCenter.market.lastChecked", {
+            time: new Date(checkedAt).toLocaleString(locale),
+          })}
+          {marketListing?.refreshRecordFailed && !marketError && (
+            <span className="text-destructive">
+              {" "}
+              · {t("extensionCenter.market.refreshRecordFailed")}
+            </span>
+          )}
+          {readOnly && (
+            <>
+              {" "}
+              ·{" "}
+              {marketListing?.missingVerificationKey && !marketError
+                ? t("extensionCenter.vault.noProbeKey")
+                : t("extensionCenter.market.snapshotOnly")}
+            </>
+          )}
+        </p>
+      )}
       <PageBody>
         {busyIds.some((id) => id.includes("@")) && (
           <FloatingNotice dismissible={false}>
@@ -361,15 +458,28 @@ export default function ExtensionCenterPage() {
             </p>
           </FloatingNotice>
         )}
-        {tab !== "diagnostics" && tab !== "runtime" && filter.active && total > 0 && !count ? (
-          <CatalogEmpty filter={filter} />
+        {tab !== "diagnostics" &&
+        tab !== "runtime" &&
+        (filter.active || collectionView !== "all") &&
+        total > 0 &&
+        !count &&
+        !marketError ? (
+          <CatalogEmpty
+            filter={{
+              ...filter,
+              change: (next) => {
+                filter.change(next)
+                setCollectionView("all")
+              },
+            }}
+          />
         ) : (
           <>
             {tab === "installed" && (
               <InstalledPanel
                 items={visibleItems}
                 loading={loading}
-                marketLoading={marketLoading || vault.busy}
+                marketLoading={marketLoading || vault.busy || readOnly}
                 error={error}
                 busyIds={busyIds}
                 updates={updates}
@@ -385,9 +495,15 @@ export default function ExtensionCenterPage() {
             )}
             {tab === "market" && (
               <MarketPanel
+                scroll={marketScroll}
                 listing={marketListing ? { ...marketListing, extensions } : null}
                 loading={marketLoading}
                 error={marketError}
+                favorites={collection.favorites}
+                onToggleFavorite={toggleFavorite}
+                unreadIds={unreadMarketIds}
+                onView={markViewed}
+                readOnly={readOnly}
                 busyIds={busyIds}
                 installedVersions={installedVersions}
                 installed={items}
@@ -408,10 +524,18 @@ export default function ExtensionCenterPage() {
               <RuntimeManager
                 key={request?.id ?? "panel"}
                 request={request}
+                packageBytes={
+                  request
+                    ? marketListing?.extensions
+                        .find((entry) => entry.id === request.id)
+                        ?.versions.find((item) => item.version === request.version)?.size
+                    : undefined
+                }
                 close={() => setRequest(null)}
                 proceed={prepareInstall}
               />
             )}
+            {tab === "encrypted" && <EncryptedAndTasksPanel onInstalled={() => void refresh()} />}
             {tab === "diagnostics" && <DiagnosticsPanel />}
           </>
         )}
@@ -429,9 +553,11 @@ export default function ExtensionCenterPage() {
             const ok = await vault.configure(
               changed ? { ...params, registrySource: "custom" } : params,
             )
-            if (ok) void refreshMarket(true)
             return ok
           }}
+          onProbe={vault.checkSource}
+          onReviewRemoval={vault.reviewRemoval}
+          onConfirmRemoval={vault.confirmRemoval}
           onChangePin={vault.changePin}
         />
       )}
@@ -440,6 +566,7 @@ export default function ExtensionCenterPage() {
         preview={pendingPreview}
         installedVersion={pendingPreview ? installedVersions[pendingPreview.id] : undefined}
         committing={committing}
+        readOnly={readOnly || marketLoading}
         onConfirm={confirmInstall}
         onCancel={cancelInstall}
       />

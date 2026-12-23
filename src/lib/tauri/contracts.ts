@@ -23,8 +23,16 @@ import type {
   MarketInstallPreview,
   MarketListing,
   NativeAppMarketItem,
+  SourceProbe,
+  SourceRemoval,
   PrivateVaultStatus,
   SidecarResourceSnapshot,
+  DeviceIdentityDto,
+  EncryptedCatalogViewDto,
+  PluginDataAccounting,
+  BackgroundTask,
+  TaskLane,
+  WorkflowPreviewDto,
 } from "@/lib/tauri/types/extension-center"
 import type {
   BrowserExtensionExport,
@@ -1043,9 +1051,20 @@ export const TAURI_COMMAND_CONTRACTS = {
   ext_private_vault_lock: defineTauriCommand<undefined, PrivateVaultStatus>()(
     "ext_private_vault_lock",
   ),
+  ext_private_vault_probe_source: defineTauriCommand<{ location: string }, SourceProbe>()(
+    "ext_private_vault_probe_source",
+  ),
+  ext_private_vault_removal_preview: defineTauriCommand<{ location: string }, SourceRemoval>()(
+    "ext_private_vault_removal_preview",
+  ),
+  ext_private_vault_remove_source: defineTauriCommand<
+    { reviewed: SourceRemoval; clearCredential?: boolean },
+    PrivateVaultStatus
+  >()("ext_private_vault_remove_source"),
   ext_private_vault_configure: defineTauriCommand<
     {
       registryUrl?: string
+      sourceReview?: string
       registrySource?: PrivateVaultStatus["registrySource"]
       token?: string
       clearTokenFlag?: boolean
@@ -1071,10 +1090,38 @@ export const TAURI_COMMAND_CONTRACTS = {
     { extensionId: string; version: string },
     MarketInstallPreview
   >()("ext_market_prepare"),
+  ext_market_cancel: defineTauriCommand<{ reviewId: string }, void>()("ext_market_cancel"),
   ext_market_commit: defineTauriCommand<
-    { extensionId: string; version: string; requirementsAccepted: boolean },
+    {
+      extensionId: string
+      version: string
+      requirementsAccepted: boolean
+      reviewId: string
+      claimAccepted: boolean
+    },
     void
   >()("ext_market_commit"),
+  ext_v2_device_status: defineTauriCommand<undefined, DeviceIdentityDto>()("ext_v2_device_status"),
+  ext_v2_fetch_catalog: defineTauriCommand<
+    { baseUrl: string; rootPubkeyB64: string },
+    EncryptedCatalogViewDto
+  >()("ext_v2_fetch_catalog"),
+  ext_v2_install_plugin: defineTauriCommand<
+    { baseUrl: string; rootPubkeyB64: string; pluginId: string; version: string },
+    OperationResult
+  >()("ext_v2_install_plugin"),
+  ext_data_accounting: defineTauriCommand<{ pluginId: string }, PluginDataAccounting>()(
+    "ext_data_accounting",
+  ),
+  ext_tasks_list: defineTauriCommand<undefined, BackgroundTask[]>()("ext_tasks_list"),
+  ext_tasks_submit: defineTauriCommand<
+    { owner: string; idempotencyKey: string; lane: TaskLane },
+    BackgroundTask
+  >()("ext_tasks_submit"),
+  ext_tasks_cancel: defineTauriCommand<{ taskId: string }, boolean>()("ext_tasks_cancel"),
+  ext_workflows_preview: defineTauriCommand<{ workflowId: string }, WorkflowPreviewDto>()(
+    "ext_workflows_preview",
+  ),
   ext_diagnostics: defineTauriCommand<undefined, ExtensionDiagnostics>()("ext_diagnostics"),
   native_app_market_list: defineTauriCommand<undefined, NativeAppMarketItem[]>()(
     "native_app_market_list",
@@ -1499,13 +1546,25 @@ export const TAURI_COMMANDS = {
     privateVaultStatus: commandName("ext_private_vault_status"),
     privateVaultUnlock: commandName("ext_private_vault_unlock"),
     privateVaultLock: commandName("ext_private_vault_lock"),
+    privateVaultProbeSource: commandName("ext_private_vault_probe_source"),
+    privateVaultRemovalPreview: commandName("ext_private_vault_removal_preview"),
+    privateVaultRemoveSource: commandName("ext_private_vault_remove_source"),
     privateVaultConfigure: commandName("ext_private_vault_configure"),
     privateVaultChangePin: commandName("ext_private_vault_change_pin"),
     runtime: commandName("ext_runtime"),
     runtimeInstall: commandName("ext_runtime_install"),
     marketList: commandName("ext_market_list"),
     marketPrepare: commandName("ext_market_prepare"),
+    marketCancel: commandName("ext_market_cancel"),
     marketCommit: commandName("ext_market_commit"),
+    v2DeviceStatus: commandName("ext_v2_device_status"),
+    v2FetchCatalog: commandName("ext_v2_fetch_catalog"),
+    v2InstallPlugin: commandName("ext_v2_install_plugin"),
+    dataAccounting: commandName("ext_data_accounting"),
+    tasksList: commandName("ext_tasks_list"),
+    tasksSubmit: commandName("ext_tasks_submit"),
+    tasksCancel: commandName("ext_tasks_cancel"),
+    workflowsPreview: commandName("ext_workflows_preview"),
     diagnostics: commandName("ext_diagnostics"),
   },
   nativeApps: {
@@ -1911,9 +1970,13 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_private_vault_status: [],
   ext_private_vault_unlock: ["pin"],
   ext_private_vault_lock: [],
+  ext_private_vault_probe_source: ["location"],
+  ext_private_vault_removal_preview: ["location"],
+  ext_private_vault_remove_source: ["reviewed", "clearCredential"],
   ext_private_vault_configure: [
     "registryUrl",
     "registrySource",
+    "sourceReview",
     "token",
     "clearTokenFlag",
     "updateToken",
@@ -1924,7 +1987,22 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_runtime_install: ["id"],
   ext_market_list: [],
   ext_market_prepare: ["extensionId", "version"],
-  ext_market_commit: ["extensionId", "version", "requirementsAccepted"],
+  ext_market_cancel: ["reviewId"],
+  ext_market_commit: [
+    "extensionId",
+    "version",
+    "requirementsAccepted",
+    "reviewId",
+    "claimAccepted",
+  ],
+  ext_v2_device_status: [],
+  ext_v2_fetch_catalog: ["baseUrl", "rootPubkeyB64"],
+  ext_v2_install_plugin: ["baseUrl", "rootPubkeyB64", "pluginId", "version"],
+  ext_data_accounting: ["pluginId"],
+  ext_tasks_list: [],
+  ext_tasks_submit: ["owner", "idempotencyKey", "lane"],
+  ext_tasks_cancel: ["taskId"],
+  ext_workflows_preview: ["workflowId"],
   ext_diagnostics: [],
   native_app_market_list: [],
   native_app_check_versions: [],

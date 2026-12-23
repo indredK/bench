@@ -46,11 +46,13 @@ export function findAvailableUpdates(
   const revoked = new Set(listing.revokedHits.map((hit) => hit.id))
   const updates: Record<string, string> = {}
   for (const entry of listing.extensions) {
-    if (revoked.has(entry.id)) continue
+    if (entry.claimRequired || revoked.has(entry.id)) continue
     const latest = latestInstallable(entry)
     const local = installed?.[entry.id]
     if (
       latest?.compatible &&
+      !latest.runtimeUnavailable &&
+      !latest.platformUnsupported &&
       (installed ? local && compareVersions(latest.version, local) > 0 : latest.updateAvailable)
     )
       updates[entry.id] = latest.version
@@ -60,8 +62,33 @@ export function findAvailableUpdates(
 
 export function marketAction(entry: MarketExtensionSummary, local?: string) {
   const latest = latestInstallable(entry)
-  if (!latest?.compatible) return null
+  if (!latest?.compatible || latest.runtimeUnavailable || latest.platformUnsupported) return null
   if (!local) return "install"
   const diff = compareVersions(latest.version, local)
   return diff > 0 ? "update" : diff === 0 ? "reinstall" : null
+}
+
+/** The initial catalog is the baseline. A new version of a known ID is an update. */
+export function nextUnread(
+  previous: MarketListing | null,
+  listing: MarketListing,
+  unread: ReadonlySet<string>,
+): Set<string> {
+  if (!previous) return new Set()
+  const known = new Set(previous.extensions.map((entry) => entry.id))
+  const revoked = new Set(listing.revokedHits.map((hit) => hit.id))
+  return new Set(
+    listing.extensions
+      .filter(
+        (entry) =>
+          (unread.has(entry.id) || !known.has(entry.id)) &&
+          !entry.claimRequired &&
+          !revoked.has(entry.id) &&
+          !entry.versions.some((v) => v.installed) &&
+          entry.versions.some(
+            (v) => !v.yanked && v.compatible && !v.runtimeUnavailable && !v.platformUnsupported,
+          ),
+      )
+      .map((entry) => entry.id),
+  )
 }
