@@ -25,16 +25,16 @@ struct LoadedRecords {
     needs_migration: bool,
 }
 
-fn records_path() -> AppResult<PathBuf> {
-    let config_dir =
-        dirs::config_dir().ok_or_else(|| AppError::io("Cannot determine config directory"))?;
-    let dir = config_dir.join("bench").join("clean-space");
+fn records_path(app: &tauri::AppHandle) -> AppResult<PathBuf> {
+    let config_dir = crate::persistence::module_root(app, dirs::config_dir)
+        .ok_or_else(|| AppError::io("Cannot determine config directory"))?;
+    let dir = config_dir.join("clean-space");
     fs::create_dir_all(&dir).map_err(|_| AppError::io("Cannot create records directory"))?;
     Ok(dir.join("records.json"))
 }
 
-pub fn get_records() -> AppResult<Vec<CleanupRecord>> {
-    let path = records_path()?;
+pub fn get_records(app: &tauri::AppHandle) -> AppResult<Vec<CleanupRecord>> {
+    let path = records_path(app)?;
     let loaded = load_records(&path)?;
     if loaded.needs_migration {
         backup_file(&path, "pre-v1", MAX_BACKUPS)
@@ -44,8 +44,8 @@ pub fn get_records() -> AppResult<Vec<CleanupRecord>> {
     Ok(loaded.records)
 }
 
-pub fn add_record(record: CleanupRecord) -> AppResult<()> {
-    add_record_at_path(&records_path()?, record)
+pub fn add_record(app: &tauri::AppHandle, record: CleanupRecord) -> AppResult<()> {
+    add_record_at_path(&records_path(app)?, record)
 }
 
 fn add_record_at_path(path: &Path, record: CleanupRecord) -> AppResult<()> {

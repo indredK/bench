@@ -74,7 +74,7 @@ fn dev_mode_from_env(value: Option<&str>) -> bool {
     value.map(str::trim) == Some("1")
 }
 
-fn dev_mode_enabled() -> bool {
+pub(super) fn dev_mode_enabled() -> bool {
     dev_mode_from_env(std::env::var(DEV_MODE_ENV).ok().as_deref())
 }
 
@@ -91,6 +91,19 @@ fn decode_registry_pubkey(env_text: Option<&str>) -> AppResult<PublicKey> {
     };
     PublicKey::decode(text.trim())
         .map_err(|e| AppError::internal(format!("invalid {REGISTRY_PUBKEY_ENV}: {e}")))
+}
+
+pub(super) fn validate_pubkey_text(text: &str) -> AppResult<String> {
+    let trimmed = text.trim();
+    PublicKey::decode(trimmed)
+        .map_err(|e| AppError::invalid_input(format!("invalid minisign public key: {e}")))?;
+    Ok(super::records::digest(trimmed))
+}
+
+pub(super) fn configured_key_digest() -> Option<String> {
+    let text = std::env::var(REGISTRY_PUBKEY_ENV).ok()?;
+    decode_registry_pubkey(Some(&text)).ok()?;
+    Some(super::records::digest(text.trim()))
 }
 
 /// 校验 market 插件的 manifest 签名（fail-closed）；bundled 直接豁免。

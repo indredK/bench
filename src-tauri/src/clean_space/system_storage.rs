@@ -386,12 +386,17 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn overview_cache_path() -> Option<PathBuf> {
-    dirs::cache_dir().map(|dir| dir.join("bench").join("clean-space").join("overview.json"))
+fn overview_cache_path(app: &AppHandle) -> Option<PathBuf> {
+    crate::persistence::module_root(app, dirs::cache_dir)
+        .map(|dir| dir.join("clean-space").join("overview.json"))
 }
 
-fn load_cached_overview(disk_total: u64, disk_used: u64) -> Option<StorageOverview> {
-    let path = overview_cache_path()?;
+fn load_cached_overview(
+    app: &AppHandle,
+    disk_total: u64,
+    disk_used: u64,
+) -> Option<StorageOverview> {
+    let path = overview_cache_path(app)?;
     let content = fs::read_to_string(path).ok()?;
     let cache: StorageOverviewCache = serde_json::from_str(&content).ok()?;
     if cache.version != OVERVIEW_CACHE_VERSION {
@@ -413,8 +418,8 @@ fn load_cached_overview(disk_total: u64, disk_used: u64) -> Option<StorageOvervi
     ))
 }
 
-fn write_cached_overview(overview: &StorageOverview, disk_used: u64) {
-    let Some(path) = overview_cache_path() else {
+fn write_cached_overview(app: &AppHandle, overview: &StorageOverview, disk_used: u64) {
+    let Some(path) = overview_cache_path(app) else {
         return;
     };
     let Some(parent) = path.parent() else {
@@ -468,8 +473,8 @@ fn rebalance_macos_remainder(mut overview: StorageOverview, disk_used: u64) -> S
     overview
 }
 
-fn cached_known_non_macos_bytes(disk_total: u64, disk_used: u64) -> Option<u64> {
-    load_cached_overview(disk_total, disk_used).map(|overview| {
+fn cached_known_non_macos_bytes(app: &AppHandle, disk_total: u64, disk_used: u64) -> Option<u64> {
+    load_cached_overview(app, disk_total, disk_used).map(|overview| {
         overview
             .categories
             .iter()
@@ -1588,14 +1593,14 @@ pub fn scan_overview_stream(app: AppHandle) -> AppResult<()> {
         },
     );
 
-    let initial = load_cached_overview(disk_total, disk_used)
+    let initial = load_cached_overview(&app, disk_total, disk_used)
         .unwrap_or_else(|| fast_overview(disk_total, disk_used));
     emit_overview(&app, &initial);
 
     let app_for_refresh = app.clone();
     thread::spawn(move || match scan_overview() {
         Ok(overview) => {
-            write_cached_overview(&overview, disk_used);
+            write_cached_overview(&app_for_refresh, &overview, disk_used);
             emit_overview(&app_for_refresh, &overview);
             let _ = app_for_refresh.emit(EVENT_SCAN_COMPLETE, ());
         }
@@ -1612,7 +1617,7 @@ pub fn scan_overview_stream(app: AppHandle) -> AppResult<()> {
 /// Only scans the requested category, not the whole disk. This is much
 /// faster than a full overview scan, especially for categories like
 /// Applications or App Data that involve traversing many files.
-pub fn get_category_items(category_id: &str) -> AppResult<Vec<StorageItem>> {
+pub fn get_category_items(app: &AppHandle, category_id: &str) -> AppResult<Vec<StorageItem>> {
     let home = home_dir();
     let home_str = home.to_string_lossy().to_string();
 
@@ -1656,7 +1661,7 @@ pub fn get_category_items(category_id: &str) -> AppResult<Vec<StorageItem>> {
         "macos" => {
             let paths = StoragePaths::new(&home);
             let (disk_total, disk_used) = get_disk_info();
-            let known_bytes = cached_known_non_macos_bytes(disk_total, disk_used)
+            let known_bytes = cached_known_non_macos_bytes(app, disk_total, disk_used)
                 .unwrap_or_else(|| scan_overview_totals(&paths).known_bytes());
             build_macos_category(&paths, disk_used, known_bytes).items
         }

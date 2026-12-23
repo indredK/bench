@@ -13,6 +13,8 @@ import type {
   MarketInstallPreview,
   MarketListing,
   NativeAppMarketItem,
+  SourceProbe,
+  SourceRemoval,
   PrivateVaultStatus,
   SidecarResourceSnapshot,
 } from "@/lib/tauri/types/extension-center"
@@ -58,8 +60,24 @@ export function lockPrivateVault(): Promise<PrivateVaultStatus> {
   return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultLock)
 }
 
+export function probeSource(location: string): Promise<SourceProbe> {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultProbeSource, { location })
+}
+
+export function previewSourceRemoval(location: string) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultRemovalPreview, { location })
+}
+
+export function removeSource(reviewed: SourceRemoval, clearCredential?: boolean) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.privateVaultRemoveSource, {
+    reviewed,
+    ...(clearCredential !== undefined ? { clearCredential } : {}),
+  })
+}
+
 export function configurePrivateVault(params: {
   registryUrl?: string
+  sourceReview?: string
   registrySource?: PrivateVaultStatus["registrySource"]
   token?: string
   clearTokenFlag?: boolean
@@ -141,16 +159,24 @@ export function prepareMarketInstall(extensionId: string, version: string) {
   return invokeTauriCommand(TAURI_COMMANDS.extensionHost.marketPrepare, { extensionId, version })
 }
 
+export function cancelMarketInstall(reviewId: string) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.marketCancel, { reviewId })
+}
+
 /** 安装第二步（信任确认后）：重校验 → 版本单调 → 原子落位。 */
 export function commitMarketInstall(
   extensionId: string,
   version: string,
   requirementsAccepted: boolean,
+  reviewId: string,
+  claimAccepted: boolean,
 ) {
   return invokeTauriCommand(TAURI_COMMANDS.extensionHost.marketCommit, {
     extensionId,
     version,
     requirementsAccepted,
+    reviewId,
+    claimAccepted,
   })
 }
 
@@ -179,6 +205,8 @@ export type {
   ExtensionDiagnostics,
   HostCapability,
   NativeAppMarketItem,
+  SourceProbe,
+  SourceRemoval,
   PrivateVaultStatus,
   SidecarResourceSnapshot,
 }

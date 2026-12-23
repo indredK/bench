@@ -158,7 +158,7 @@ pub async fn scan_installed_apps(app: tauri::AppHandle) -> AppResult<ScanResult>
             previous_snapshot.unwrap_or(result)
         } else {
             let cached = state.cache_scan_result(result);
-            persist_inventory_snapshot(&cached);
+            persist_inventory_snapshot(&app_clone, &cached);
             cached
         }
     })
@@ -175,13 +175,10 @@ const INVENTORY_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// 当前缓存 schema 版本; 旧格式 (无该字段) 反序列化为 0 并按兼容接受 (A2-3)。
 const INVENTORY_SCHEMA_VERSION: u32 = 1;
 
-fn inventory_cache_path() -> AppResult<std::path::PathBuf> {
-    let dir = dirs::config_dir()
-        .ok_or_else(|| AppError::io("Cannot determine config directory"))?
-        .join("bench")
-        .join(INVENTORY_CACHE_DIR);
-    std::fs::create_dir_all(&dir).map_err(|_| AppError::io("Cannot create cache directory"))?;
-    Ok(dir.join(INVENTORY_CACHE_FILE))
+fn inventory_cache_path(app: &tauri::AppHandle) -> AppResult<std::path::PathBuf> {
+    crate::persistence::module_root(app, dirs::config_dir)
+        .map(|root| root.join(INVENTORY_CACHE_DIR).join(INVENTORY_CACHE_FILE))
+        .ok_or_else(|| AppError::io("Cannot determine inventory cache directory"))
 }
 
 /// 序列化快照并执行体积上限。整体超限时剥离全部图标重写一次;
@@ -233,11 +230,17 @@ fn decode_inventory_snapshot(bytes: &[u8]) -> Option<ScanResult> {
 
 /// 尽力持久化扫描快照。应用图标的 base64 体积不可控(单应用可达数百 KB),
 /// 序列化整体超限时剥离图标重写一次, 避免缓存膨胀拖慢启动恢复。
-fn persist_inventory_snapshot(result: &ScanResult) {
+fn persist_inventory_snapshot(app: &tauri::AppHandle, result: &ScanResult) {
     let Some(bytes) = serialize_inventory_snapshot(result) else {
         return;
     };
-    let _ = inventory_cache_path().map(|path| crate::persistence::atomic_write(&path, &bytes));
+    let Ok(path) = inventory_cache_path(app) else {
+        return;
+    };
+    let Some(parent) = path.parent() else { return };
+    if std::fs::create_dir_all(parent).is_ok() {
+        let _ = crate::persistence::atomic_write(&path, &bytes);
+    }
 }
 
 /// 读取上一次会话持久化的扫描快照; 只读缓存, 不触发扫描。
@@ -245,6 +248,7 @@ fn persist_inventory_snapshot(result: &ScanResult) {
 /// 由用户显式触发 `scan_installed_apps`。
 #[tauri::command]
 pub async fn get_cached_app_inventory(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppManagerState>,
 ) -> AppResult<Option<ScanResult>> {
     let state = state.inner().clone();
@@ -252,7 +256,7 @@ pub async fn get_cached_app_inventory(
         if let Some(cached) = state.get_cached_scan() {
             return Ok(Some(cached));
         }
-        let path = match inventory_cache_path() {
+        let path = match inventory_cache_path(&app) {
             Ok(path) => path,
             Err(_) => return Ok(None),
         };

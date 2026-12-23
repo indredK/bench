@@ -10,6 +10,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog"
+import { parseCommandError, translateError, type AppErrorShape } from "@/lib/tauri/errors"
 import { manageRuntime } from "@/lib/tauri/commands/extension-center"
 import type { RuntimeAction, RuntimeReport, RuntimeRow } from "@/lib/tauri/types/extension-center"
 import { selectMetadata, useResolvedLocale } from "../lib/metadata"
@@ -22,6 +23,7 @@ type Transfer = {
 }
 type Choice = { action: RuntimeAction; row: RuntimeRow }
 type Props = {
+  packageBytes?: number
   request: { id: string; version: string } | null
   close: () => void
   proceed: (id: string, version: string) => Promise<void>
@@ -29,14 +31,14 @@ type Props = {
 function useEnvironments() {
   const [report, set] = useState<RuntimeReport>()
   const [busy, working] = useState(false)
-  const [error, fail] = useState("")
+  const [error, fail] = useState<AppErrorShape | null>(null)
   const [transfer, setTransfer] = useState<Transfer>()
   const lock = useRef(false)
   const run = useCallback(async (action: RuntimeAction, ids: string[] = []) => {
     if (lock.current) return
     lock.current = true
     working(true)
-    fail("")
+    fail(null)
     setTransfer(undefined)
     let off: (() => void) | undefined
     let live = true
@@ -49,7 +51,7 @@ function useEnvironments() {
       set(result)
       return result
     } catch (e) {
-      fail(String((e as Error)?.message || e))
+      fail(parseCommandError(e))
     } finally {
       live = false
       off?.()
@@ -62,7 +64,7 @@ function useEnvironments() {
   }, [run])
   return { report, busy, error, run, transfer }
 }
-export function RuntimeManager({ request, close, proceed }: Props) {
+export function RuntimeManager({ request, close, proceed, packageBytes }: Props) {
   const { t } = useTranslation()
   const locale = useResolvedLocale()
   const label = (key: string) => t("extensionCenter.runtime." + key)
@@ -85,8 +87,14 @@ export function RuntimeManager({ request, close, proceed }: Props) {
   const needed = rows.filter((r) => ids.includes(r.asset.id) && (!r.ready || choice?.row === r))
   const action = choice?.action ?? "install"
   const size = (n: number) =>
-    new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(n / 1048576) + " MiB"
+    n < 104858
+      ? n.toLocaleString(locale) + " B"
+      : new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(n / 1048576) + " MiB"
   const total = needed.reduce((sum, r) => sum + (r.cached ? 0 : r.asset.bytes), 0)
+  const knownSize =
+    packageBytes !== undefined && Number.isSafeInteger(packageBytes) && packageBytes > 0
+  const reuse = rows.filter((r) => ids.includes(r.asset.id) && r.ready).length
+  const fromCache = needed.filter((r) => r.cached).length
   const confirm = async () => {
     if (busy || unsupported || !report) return
     if (
@@ -148,7 +156,7 @@ export function RuntimeManager({ request, close, proceed }: Props) {
       )}
       {error && (
         <div role="alert" className="text-destructive text-sm break-all">
-          {error}
+          {translateError(t, error)}
           <Button
             variant="outline"
             disabled={busy}
@@ -293,6 +301,24 @@ export function RuntimeManager({ request, close, proceed }: Props) {
                     {summary(r)}
                   </div>
                 ))}
+              {request && report && (
+                <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-sm">
+                  <dt>{t("extensionCenter.runtime.packageBytes")}</dt>
+                  <dd>
+                    {knownSize ? size(packageBytes) : t("extensionCenter.runtime.unknownSize")}
+                  </dd>
+                  <dt>{t("extensionCenter.runtime.reuseCount")}</dt>
+                  <dd>{reuse}</dd>
+                  <dt>{t("extensionCenter.runtime.fromCache")}</dt>
+                  <dd>{fromCache}</dd>
+                  <dt>{t("extensionCenter.runtime.netBytes")}</dt>
+                  <dd>
+                    {knownSize
+                      ? size(packageBytes + total)
+                      : t("extensionCenter.runtime.unknownSize")}
+                  </dd>
+                </dl>
+              )}
               {report && (
                 <p className="text-sm">
                   {action === "remove"

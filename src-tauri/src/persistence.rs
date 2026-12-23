@@ -3,6 +3,30 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Production must retain its historical config and cache paths. Alternate
+/// bundles own an independent application directory, with no production fallback.
+pub(crate) fn module_root(
+    app: &tauri::AppHandle,
+    legacy: fn() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    use tauri::Manager;
+    select_root(&app.config().identifier, legacy, || {
+        app.path().app_data_dir().ok()
+    })
+}
+
+fn select_root(
+    identifier: &str,
+    legacy: impl FnOnce() -> Option<PathBuf>,
+    app_data: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if identifier == "com.bench.app" {
+        legacy().map(|dir| dir.join("bench"))
+    } else {
+        app_data()
+    }
+}
+
 pub fn ensure_file_size(path: &Path, max_bytes: u64) -> io::Result<()> {
     if path.exists() && fs::metadata(path)?.len() > max_bytes {
         return Err(io::Error::new(
@@ -172,6 +196,24 @@ fn replace_file_windows(path: &Path, temp_path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn module_roots_do_not_fall_back_across_bundles() {
+        for name in ["config", "cache"] {
+            let root = select_root(
+                "com.bench.app",
+                || Some(PathBuf::from(name)),
+                || panic!("unexpected alternate path"),
+            );
+            assert_eq!(root, Some(Path::new(name).join("bench")));
+        }
+        let never = || panic!("queried production path from an alternate bundle");
+        assert_eq!(
+            select_root("com.example.test", never, || Some("isolated".into())),
+            Some("isolated".into())
+        );
+        assert_eq!(select_root("com.example.test", never, || None), None);
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir =

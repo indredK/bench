@@ -356,6 +356,9 @@ macro_rules! app_invoke_handler {
             $crate::extension_host::private_vault::ext_private_vault_status,
             $crate::extension_host::private_vault::ext_private_vault_unlock,
             $crate::extension_host::private_vault::ext_private_vault_lock,
+            $crate::extension_host::private_vault::ext_private_vault_probe_source,
+            $crate::extension_host::private_vault::ext_private_vault_removal_preview,
+            $crate::extension_host::private_vault::ext_private_vault_remove_source,
             $crate::extension_host::private_vault::ext_private_vault_configure,
             $crate::extension_host::private_vault::ext_private_vault_change_pin,
             // P4 market 闭环（宿主窗口专用；不进 ext 网关白名单）
@@ -368,6 +371,7 @@ macro_rules! app_invoke_handler {
             $crate::extension_host::runtime::ext_runtime,
             $crate::extension_host::runtime::ext_runtime_install,
             $crate::extension_host::market::ext_market_prepare,
+            $crate::extension_host::market::ext_market_cancel,
             $crate::extension_host::market::ext_market_commit,
             $crate::extension_host::market::ext_diagnostics,
         ]

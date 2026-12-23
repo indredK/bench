@@ -16,6 +16,8 @@
 //! 吊销语义（spec §5.3）：命中 `revoked` → 宿主**强制禁用**（写 `.disabled`）
 //! + UI 显著警示，不静默删除。
 
+mod discovery;
+pub use discovery::Discovery;
 use std::net::{IpAddr, SocketAddr};
 
 use serde::{Deserialize, Serialize};
@@ -65,7 +67,7 @@ pub struct RegistryDoc {
 }
 
 /// registry 条目（单个插件）。
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegistryEntry {
     pub id: String,
@@ -79,7 +81,7 @@ pub struct RegistryEntry {
 }
 
 /// 展示名/描述（en 必填，zh 可选 —— 与 manifest v2 对齐）。
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryDisplay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,9 +92,11 @@ pub struct RegistryDisplay {
     pub requirements: Option<RuntimeRequirements>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    discovery: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeRequirements {
     pub version: String,
@@ -101,7 +105,7 @@ pub struct RuntimeRequirements {
 }
 
 /// 发布者信息。
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegistryPublisher {
     pub name: String,
@@ -110,7 +114,7 @@ pub struct RegistryPublisher {
 }
 
 /// 单版本条目。
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegistryVersion {
     pub version: String,
@@ -127,7 +131,7 @@ pub struct RegistryVersion {
 }
 
 /// engines 约束（registry 侧同 manifest 规则：`*` / `>=X.Y.Z`）。
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegistryEngines {
     pub bench: String,
@@ -153,7 +157,7 @@ impl RevokedEntry {
             return true;
         }
         if let Some(bound) = pattern.strip_prefix("<=") {
-            return !super::manifest::semver_at_least(version, bound);
+            return super::manifest::semver_at_least(bound.trim(), version);
         }
         if let Some(bound) = pattern.strip_prefix('<') {
             return !super::manifest::semver_at_least(version, bound) && version != bound;
@@ -174,7 +178,11 @@ pub fn validate_registry_doc(doc: &RegistryDoc) -> AppResult<()> {
             doc.schema_version, REGISTRY_SCHEMA_VERSION
         )));
     }
+    let mut ids = std::collections::HashSet::new();
     for entry in &doc.extensions {
+        if !ids.insert(&entry.id) {
+            return Err(AppError::invalid_input("Duplicate registry plugin ID"));
+        }
         if !super::manifest::is_valid_extension_id(&entry.id) {
             return Err(AppError::invalid_input(format!(
                 "registry entry id `{}` is invalid",
@@ -193,7 +201,11 @@ pub fn validate_registry_doc(doc: &RegistryDoc) -> AppResult<()> {
                 entry.id
             )));
         }
+        let mut seen = std::collections::HashSet::new();
         for version in &entry.versions {
+            if !seen.insert(&version.version) {
+                return Err(AppError::invalid_input("Duplicate registry plugin version"));
+            }
             if !super::manifest::is_valid_semver(&version.version) {
                 return Err(AppError::invalid_input(format!(
                     "registry entry `{}` has invalid version `{}`",
@@ -227,18 +239,34 @@ pub fn registry_base_url() -> AppResult<String> {
     } else {
         url
     };
-    if !url.starts_with("https://") {
-        return Err(AppError::internal(format!(
-            "extension registry URL must be https, got `{url}`"
-        )));
+    let base =
+        normalize_base(&url).ok_or_else(|| AppError::invalid_input("Invalid registry address"))?;
+    validate_download_url(&base)?;
+    Ok(base)
+}
+
+/// Accept an HTTPS directory or its exact index. Never retain URL credentials or parameters.
+pub(super) fn normalize_base(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if !raw.get(..8)?.eq_ignore_ascii_case("https://")
+        || raw.contains('\\')
+        || raw.chars().any(char::is_control)
+        || raw[8..].starts_with('/')
+        || raw[8..].split('/').next()?.contains('@')
+    {
+        return None;
     }
-    validate_download_url(&url).map_err(|error| {
-        AppError::internal(format!(
-            "extension registry URL rejected: {}",
-            error.message
-        ))
-    })?;
-    Ok(url)
+    let parsed = Url::parse(raw).ok()?;
+    if parsed.query().is_some() || parsed.fragment().is_some() || parsed.host().is_none() {
+        return None;
+    }
+    let url = parsed.path().trim_end_matches('/');
+    let base = url
+        .strip_suffix("/registry.json")
+        .unwrap_or(url)
+        .trim_end_matches('/');
+    (!base.ends_with("/registry.json"))
+        .then(|| format!("{}{base}", &parsed[..url::Position::BeforePath]))
 }
 
 /// 从基址解析目录 JSON URL（约定：`<base>/registry.json`，spec §5.2 静态托管）。
@@ -392,6 +420,14 @@ mod tests {
         assert!(!below.matches("1.2.0"));
         assert!(!below.matches("2.0.0"));
 
+        let inclusive = RevokedEntry {
+            versions: "<=1.2.0".into(),
+            ..below.clone()
+        };
+        assert!(inclusive.matches("1.1.9"));
+        assert!(inclusive.matches("1.2.0"));
+        assert!(!inclusive.matches("1.2.1"));
+
         let exact = RevokedEntry {
             id: "x".into(),
             versions: "1.2.0".into(),
@@ -478,6 +514,33 @@ mod tests {
     }
 
     #[test]
+    fn registry_base_normalization_preserves_path_and_rejects_secrets() {
+        assert_eq!(
+            normalize_base("https://registry.json/").as_deref(),
+            Some("https://registry.json")
+        );
+        for raw in [
+            "HTTPS://EXAMPLE.ORG:443/Repo/",
+            "https://example.org/Repo/registry.json/",
+        ] {
+            assert_eq!(
+                normalize_base(raw).as_deref(),
+                Some("https://example.org/Repo")
+            );
+        }
+        for raw in [
+            "http://example.org",
+            "https://user@example.org",
+            "https://example.org/?x",
+            "https://example.org/#x",
+            "https:///example.org",
+            "https://example.org/registry.json/registry.json",
+        ] {
+            assert_eq!(normalize_base(raw), None);
+        }
+    }
+
+    #[test]
     fn registry_url_requires_https() {
         // 纯函数路径不易直接测 env；这里校验 URL 规则由 registry_base_url 的
         // https 前缀检查覆盖 —— 直接测 index URL 拼接。
@@ -495,6 +558,17 @@ mod official_fixture_tests {
     /// 官方线上 registry.json 的离线快照：防止 RegistryDoc 结构演进
     /// （deny_unknown_fields）与真实发布格式漂移（P5）。
     const OFFICIAL_FIXTURE: &str = include_str!("fixtures/official-registry.json");
+
+    #[test]
+    fn rejects_ambiguous_entries() {
+        let mut doc: RegistryDoc = serde_json::from_str(OFFICIAL_FIXTURE).unwrap();
+        doc.extensions.push(doc.extensions[0].clone());
+        assert!(validate_registry_doc(&doc).is_err());
+        doc.extensions.pop();
+        let versions = &mut doc.extensions[0].versions;
+        versions.push(versions[0].clone());
+        assert!(validate_registry_doc(&doc).is_err());
+    }
 
     #[test]
     fn parses_official_registry_fixture() {

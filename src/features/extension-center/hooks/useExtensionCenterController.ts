@@ -62,7 +62,8 @@ export function useExtensionCenterController() {
   const toggleEnabled = useCallback(
     async (item: ExtensionSummary) => {
       const state = useExtensionCenterStore.getState()
-      if (state.busyIds.length || state.pendingPreview || state.loading) return false
+      if (item.revoked || state.busyIds.length || state.pendingPreview || state.loading)
+        return false
       setBusy(item.id, true)
       try {
         const enabled = await setExtensionEnabled(item.id, !item.enabled)

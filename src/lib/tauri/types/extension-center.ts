@@ -9,6 +9,10 @@ export type ExtensionDistribution = "bundled" | "market"
 
 /** 已安装插件摘要（Rust `ext_list_installed` 返回项）。 */
 export interface ExtensionSummary {
+  revoked?: boolean
+  platforms?: string[]
+  descriptionEn?: string | null
+  descriptionZh?: string | null
   id: string
   version: string
   displayZh: string
@@ -26,6 +30,8 @@ export interface MarketVersionSummary {
   size: number
   publishedAt: string | null
   yanked: boolean
+  runtimeUnavailable?: boolean
+  platformUnsupported?: boolean
   /** 宿主版本是否满足 engines（不满足禁止安装）。 */
   compatible: boolean
   /** 已安装（版本一致）。 */
@@ -36,6 +42,14 @@ export interface MarketVersionSummary {
 
 /** market 插件条目（Rust `MarketExtensionDto`）。 */
 export interface MarketExtensionSummary {
+  discovery?: {
+    version: string
+    aliases: string[]
+    tags: string[]
+    categories: string[]
+    platforms: string[]
+  } | null
+  claimRequired?: boolean
   id: string
   displayEn: string
   displayZh: string | null
@@ -54,6 +68,15 @@ export interface RevokedHit {
 
 /** 安装预览（Rust `MarketInstallPreview`；A4-1 信任披露数据源）。 */
 export interface MarketInstallPreview {
+  catalogRevision: string
+  packageSha256: string
+  platforms: string[]
+  hostRequirement: string
+  payloadBytes: number
+  addedCommands: string[] | null
+  reviewId: string
+  sourceLocation: string
+  claimRequired: boolean
   requirements: { version: string; zh: string; en: string } | null
   id: string
   version: string
@@ -67,6 +90,8 @@ export interface MarketInstallPreview {
 
 /** market 列表（Rust `ext_market_list` 返回）。 */
 export interface MarketListing {
+  missingVerificationKey?: boolean
+  refreshRecordFailed?: boolean
   updatedAt: string | null
   extensions: MarketExtensionSummary[]
   revokedHits: RevokedHit[]
@@ -104,7 +129,41 @@ export interface EmbeddedBounds {
 }
 
 /** 私有插件市场与本地 PIN 锁状态（绝不含 Token 明文）。 */
+export interface SourceProbe {
+  reviewId: string
+  location: string
+  schemaVersion: number
+  pluginCount: number
+  catalogRevision: string
+  publisherSample: string[]
+  publisherCount: number
+  unattributedCount: number
+  configuredKeyDigest: string | null
+}
+
+export interface SourceRemoval {
+  sourceId: string
+  location: string
+  plugins: string[]
+  generation: number
+}
+
+export type SourceAdapterKind = "officialPublic" | "publicEncrypted" | "privateHttps" | "localDev"
+
+export interface SourceSummary {
+  sourceId: string
+  kind: "default" | "private" | "custom"
+  adapterKind: SourceAdapterKind
+  location: string
+  enabled: boolean
+  trustAnchorRef: string | null
+  hasCredential: boolean
+  lastSuccessRevision: string | null
+  lastError: string | null
+}
+
 export interface PrivateVaultStatus {
+  marketScope?: string | null
   unlocked: boolean
   hasToken: boolean
   hasUpdateToken: boolean
@@ -114,6 +173,7 @@ export interface PrivateVaultStatus {
   privateRegistry?: string | null
   registryUrl: string | null
   hasCustomPin: boolean
+  sources?: SourceSummary[]
 }
 
 /** 插件受控本地 Sidecar 服务状态。 */

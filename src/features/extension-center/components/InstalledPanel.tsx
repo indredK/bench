@@ -144,7 +144,11 @@ export function InstalledPanel({
                     : "border-amber-300 text-amber-700 dark:text-amber-300"
                 }
               >
-                {item.enabled ? t("extensionCenter.enabled") : t("extensionCenter.disabled")}
+                {item.revoked
+                  ? t("extensionCenter.market.revoked")
+                  : item.enabled
+                    ? t("extensionCenter.enabled")
+                    : t("extensionCenter.disabled")}
               </Badge>
               {!item.compatible && (
                 <Badge variant="destructive">{t("extensionCenter.incompatible")}</Badge>
@@ -172,7 +176,7 @@ export function InstalledPanel({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={busy}
+                disabled={busy || item.revoked}
                 onClick={() => onToggleEnabled(item)}
               >
                 {item.enabled ? t("extensionCenter.disable") : t("extensionCenter.enable")}

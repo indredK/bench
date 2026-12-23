@@ -69,6 +69,8 @@ sha2 = "0.11"
 md5 = "0.8"
 sha1 = "0.11"
 ed25519-dalek = "3"
+curve25519-dalek = "5.1.0"
+hkdf = "0.13.0"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 futures-util = "0.3"
 rand = "0.10"

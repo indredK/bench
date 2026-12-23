@@ -21,22 +21,41 @@ export function InstallConfirmDialog({
   preview,
   installedVersion,
   committing,
+  readOnly = false,
   onConfirm,
   onCancel,
 }: {
   installedVersion?: string
   preview: MarketInstallPreview | null
   committing: boolean
-  onConfirm: (reviewed: MarketInstallPreview) => void
+  readOnly?: boolean
+  onConfirm: (reviewed: MarketInstallPreview, claimAccepted: boolean) => void
   onCancel: () => void
 }) {
   const { t } = useTranslation()
   const locale = useResolvedLocale()
   const [accepted, setAccepted] = useState<MarketInstallPreview | null>(null)
+  const [claimed, setClaimed] = useState<MarketInstallPreview | null>(null)
   const notice = preview?.requirements
   const valid =
     !!notice && notice.version === preview?.version && !!notice.zh.trim() && !!notice.en.trim()
-  const allowed = valid && accepted === preview && !committing
+  const complete =
+    !!preview &&
+    /^[0-9a-f]{64}$/.test(preview.catalogRevision) &&
+    /^[0-9a-f]{64}$/.test(preview.packageSha256) &&
+    !!preview.platforms?.length &&
+    preview.platforms.every((p) => p === "macos" || p === "windows") &&
+    !!preview.hostRequirement?.trim() &&
+    Number.isSafeInteger(preview.payloadBytes) &&
+    preview.payloadBytes >= 0 &&
+    (preview.addedCommands === null || Array.isArray(preview.addedCommands))
+  const allowed =
+    complete &&
+    !readOnly &&
+    valid &&
+    accepted === preview &&
+    (!preview?.claimRequired || claimed === preview) &&
+    !committing
   return (
     <Dialog open={preview !== null} onOpenChange={(open) => !open && !committing && onCancel()}>
       <DialogContent className="max-h-[85vh] overflow-y-auto">
@@ -67,6 +86,47 @@ export function InstallConfirmDialog({
         </DialogHeader>
         {preview && (
           <div className="flex flex-col gap-3 text-sm">
+            <p className="break-all">
+              {t("extensionCenter.market.sourceLocation")} <bdi>{preview.sourceLocation}</bdi>
+            </p>
+            {complete ? (
+              <div className="min-w-0 space-y-1 text-xs break-words">
+                <p>
+                  {t("extensionCenter.market.compatibility")} ·{" "}
+                  {preview.platforms.map((p) => (p === "macos" ? "macOS" : "Windows")).join(" / ")}{" "}
+                  · {t("extensionCenter.market.hostRequirement")}{" "}
+                  <bdi>{preview.hostRequirement}</bdi>
+                </p>
+                <p>
+                  {t("extensionCenter.market.payloadBytes")} ·{" "}
+                  {preview.payloadBytes.toLocaleString(locale)} B
+                </p>
+                <details>
+                  <summary className="cursor-pointer">
+                    {t("extensionCenter.market.packageProof")}
+                  </summary>
+                  <dl className="mt-1 space-y-1">
+                    <dt>{t("extensionCenter.market.catalogRevision")}</dt>
+                    <dd className="font-mono break-all">{preview.catalogRevision}</dd>
+                    <dt>{t("extensionCenter.market.zipDigest")}</dt>
+                    <dd className="font-mono break-all">{preview.packageSha256}</dd>
+                  </dl>
+                </details>
+              </div>
+            ) : (
+              <p role="alert">{t("extensionCenter.market.incompletePreview")}</p>
+            )}
+            {preview.claimRequired && (
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  disabled={committing}
+                  checked={claimed === preview}
+                  onChange={(event) => setClaimed(event.target.checked ? preview : null)}
+                />
+                {t("extensionCenter.market.claimLegacy")}
+              </label>
+            )}
             <section className="bg-muted/40 space-y-2 rounded-md border p-3 break-words">
               <h3 className="font-medium">
                 {t("extensionCenter.market.runtimeTitle")} ·{" "}
@@ -99,6 +159,9 @@ export function InstallConfirmDialog({
               <p className="mb-1 text-xs font-medium">
                 {t("extensionCenter.market.requestedPermissions")}
               </p>
+              {preview.addedCommands === null && (
+                <p className="mb-2 text-xs">{t("extensionCenter.market.unverifiedPrevious")}</p>
+              )}
               {preview.aclCommands.length === 0 ? (
                 <p className="text-muted-foreground rounded border border-dashed p-2 text-xs">
                   {t("extensionCenter.market.noPermissions")}
@@ -106,8 +169,13 @@ export function InstallConfirmDialog({
               ) : (
                 <ul className="bg-muted/30 max-h-40 overflow-auto rounded border p-2">
                   {preview.aclCommands.map((command) => (
-                    <li key={command} className="font-mono text-xs">
+                    <li key={command} className="font-mono text-xs break-all">
                       {command}
+                      {preview.addedCommands?.includes(command) && (
+                        <strong className="ml-2 font-sans">
+                          {t("extensionCenter.market.addedPermission")}
+                        </strong>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -116,11 +184,15 @@ export function InstallConfirmDialog({
             <p className="text-muted-foreground text-xs">{t("extensionCenter.market.trustNote")}</p>
           </div>
         )}
+        {readOnly && !committing && <p role="alert">{t("extensionCenter.market.snapshotOnly")}</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={onCancel} disabled={committing}>
             {t("extensionCenter.cancel")}
           </Button>
-          <Button onClick={() => allowed && preview && onConfirm(preview)} disabled={!allowed}>
+          <Button
+            onClick={() => allowed && preview && onConfirm(preview, claimed === preview)}
+            disabled={!allowed}
+          >
             {committing
               ? t("extensionCenter.market.installing")
               : t("extensionCenter.market.trustAndInstall")}

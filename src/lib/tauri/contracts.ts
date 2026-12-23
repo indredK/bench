@@ -23,6 +23,8 @@ import type {
   MarketInstallPreview,
   MarketListing,
   NativeAppMarketItem,
+  SourceProbe,
+  SourceRemoval,
   PrivateVaultStatus,
   SidecarResourceSnapshot,
 } from "@/lib/tauri/types/extension-center"
@@ -1043,9 +1045,20 @@ export const TAURI_COMMAND_CONTRACTS = {
   ext_private_vault_lock: defineTauriCommand<undefined, PrivateVaultStatus>()(
     "ext_private_vault_lock",
   ),
+  ext_private_vault_probe_source: defineTauriCommand<{ location: string }, SourceProbe>()(
+    "ext_private_vault_probe_source",
+  ),
+  ext_private_vault_removal_preview: defineTauriCommand<{ location: string }, SourceRemoval>()(
+    "ext_private_vault_removal_preview",
+  ),
+  ext_private_vault_remove_source: defineTauriCommand<
+    { reviewed: SourceRemoval; clearCredential?: boolean },
+    PrivateVaultStatus
+  >()("ext_private_vault_remove_source"),
   ext_private_vault_configure: defineTauriCommand<
     {
       registryUrl?: string
+      sourceReview?: string
       registrySource?: PrivateVaultStatus["registrySource"]
       token?: string
       clearTokenFlag?: boolean
@@ -1071,8 +1084,15 @@ export const TAURI_COMMAND_CONTRACTS = {
     { extensionId: string; version: string },
     MarketInstallPreview
   >()("ext_market_prepare"),
+  ext_market_cancel: defineTauriCommand<{ reviewId: string }, void>()("ext_market_cancel"),
   ext_market_commit: defineTauriCommand<
-    { extensionId: string; version: string; requirementsAccepted: boolean },
+    {
+      extensionId: string
+      version: string
+      requirementsAccepted: boolean
+      reviewId: string
+      claimAccepted: boolean
+    },
     void
   >()("ext_market_commit"),
   ext_diagnostics: defineTauriCommand<undefined, ExtensionDiagnostics>()("ext_diagnostics"),
@@ -1499,12 +1519,16 @@ export const TAURI_COMMANDS = {
     privateVaultStatus: commandName("ext_private_vault_status"),
     privateVaultUnlock: commandName("ext_private_vault_unlock"),
     privateVaultLock: commandName("ext_private_vault_lock"),
+    privateVaultProbeSource: commandName("ext_private_vault_probe_source"),
+    privateVaultRemovalPreview: commandName("ext_private_vault_removal_preview"),
+    privateVaultRemoveSource: commandName("ext_private_vault_remove_source"),
     privateVaultConfigure: commandName("ext_private_vault_configure"),
     privateVaultChangePin: commandName("ext_private_vault_change_pin"),
     runtime: commandName("ext_runtime"),
     runtimeInstall: commandName("ext_runtime_install"),
     marketList: commandName("ext_market_list"),
     marketPrepare: commandName("ext_market_prepare"),
+    marketCancel: commandName("ext_market_cancel"),
     marketCommit: commandName("ext_market_commit"),
     diagnostics: commandName("ext_diagnostics"),
   },
@@ -1911,9 +1935,13 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_private_vault_status: [],
   ext_private_vault_unlock: ["pin"],
   ext_private_vault_lock: [],
+  ext_private_vault_probe_source: ["location"],
+  ext_private_vault_removal_preview: ["location"],
+  ext_private_vault_remove_source: ["reviewed", "clearCredential"],
   ext_private_vault_configure: [
     "registryUrl",
     "registrySource",
+    "sourceReview",
     "token",
     "clearTokenFlag",
     "updateToken",
@@ -1924,7 +1952,14 @@ export const TAURI_COMMAND_ARG_KEYS = {
   ext_runtime_install: ["id"],
   ext_market_list: [],
   ext_market_prepare: ["extensionId", "version"],
-  ext_market_commit: ["extensionId", "version", "requirementsAccepted"],
+  ext_market_cancel: ["reviewId"],
+  ext_market_commit: [
+    "extensionId",
+    "version",
+    "requirementsAccepted",
+    "reviewId",
+    "claimAccepted",
+  ],
   ext_diagnostics: [],
   native_app_market_list: [],
   native_app_check_versions: [],

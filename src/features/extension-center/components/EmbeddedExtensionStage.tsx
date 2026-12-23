@@ -19,6 +19,7 @@ interface EmbeddedExtensionStageProps {
   onSelectTab: (id: string) => void
   onCloseTab: (id: string) => void
   onPopOut: (id: string) => void
+  onOpened?: (id: string) => void
   onBack: () => void
 }
 
@@ -38,6 +39,7 @@ export function EmbeddedExtensionStage({
   onSelectTab,
   onCloseTab,
   onPopOut,
+  onOpened,
   onBack,
 }: EmbeddedExtensionStageProps) {
   const { t, i18n } = useTranslation()
@@ -71,7 +73,10 @@ export function EmbeddedExtensionStage({
       rafId = requestAnimationFrame(() => {
         if (blocked || !stageRef.current) return
         setFailure(null)
-        void openEmbeddedExtension(activeId, i18n.language, measureBounds(stageRef.current)).catch(
+        void openEmbeddedExtension(activeId, i18n.language, measureBounds(stageRef.current)).then(
+          () => {
+            if (generation === current) onOpened?.(activeId)
+          },
           (error: unknown) => {
             if (generation !== current) return
             const message = getErrorMessage(error)
@@ -108,7 +113,7 @@ export function EmbeddedExtensionStage({
       observer.disconnect()
       window.removeEventListener("resize", handleResize)
     }
-  }, [activeId, i18n.language, attempt])
+  }, [activeId, i18n.language, attempt, onOpened])
 
   return (
     <div className="flex h-full flex-col overflow-hidden">

@@ -42,10 +42,15 @@ pub async fn scan_storage_stream(app: AppHandle) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub async fn get_category_items(category_id: String) -> AppResult<Vec<StorageItem>> {
-    tauri::async_runtime::spawn_blocking(move || system_storage::get_category_items(&category_id))
-        .await
-        .unwrap_or_else(|e| Err(crate::error::AppError::io(format!("spawn error: {}", e))))
+pub async fn get_category_items(
+    app: AppHandle,
+    category_id: String,
+) -> AppResult<Vec<StorageItem>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        system_storage::get_category_items(&app, &category_id)
+    })
+    .await
+    .unwrap_or_else(|e| Err(crate::error::AppError::io(format!("spawn error: {}", e))))
 }
 
 #[tauri::command]
@@ -462,13 +467,13 @@ pub fn open_system_storage_settings() -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn get_cleanup_records() -> AppResult<Vec<CleanupRecord>> {
-    records::get_records()
+pub fn get_cleanup_records(app: AppHandle) -> AppResult<Vec<CleanupRecord>> {
+    records::get_records(&app)
 }
 
 #[tauri::command]
-pub fn add_cleanup_record(record: CleanupRecord) -> AppResult<()> {
-    records::add_record(record)
+pub fn add_cleanup_record(app: AppHandle, record: CleanupRecord) -> AppResult<()> {
+    records::add_record(&app, record)
 }
 
 #[cfg(test)]

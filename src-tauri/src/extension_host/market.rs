@@ -36,7 +36,7 @@ use super::{
     commands::{ext_list_installed, ExtensionSummary},
     extraction::{self, ExtractLimits},
     integrity,
-    manifest::{ExtensionDistribution, ExtensionManifest, EXT_DISABLED_MARKER, MANIFEST_FILE},
+    manifest::{ExtensionDistribution, ExtensionManifest, MANIFEST_FILE},
     records,
     registry::{self, RegistryDoc, RegistryEntry, RegistryVersion},
     signature,
@@ -55,6 +55,8 @@ const CACHE_DIR_NAME: &str = "extension-cache";
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketListing {
+    pub missing_verification_key: bool,
+    pub refresh_record_failed: bool,
     pub updated_at: Option<String>,
     pub extensions: Vec<MarketExtensionDto>,
     /// 本次拉取时命中吊销并已强制禁用的已装插件（UI 显著警示）。
@@ -64,6 +66,8 @@ pub struct MarketListing {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketExtensionDto {
+    pub discovery: Option<registry::Discovery>,
+    pub claim_required: bool,
     pub id: String,
     pub display_en: String,
     pub display_zh: Option<String>,
@@ -83,6 +87,8 @@ pub struct MarketVersionDto {
     pub yanked: bool,
     /// 宿主版本是否满足 engines（不满足禁止安装）。
     pub compatible: bool,
+    pub runtime_unavailable: bool,
+    pub platform_unsupported: bool,
     /// 已安装（版本完全一致）。
     pub installed: bool,
     /// 已装版本低于该版本（可升级）。
@@ -298,6 +304,17 @@ async fn get_market_response_with_auth(
     github_token: Option<&str>,
     accept_header: Option<&str>,
 ) -> AppResult<reqwest::Response> {
+    market_request(url, timeout, github_token, accept_header, None, true).await
+}
+
+async fn market_request(
+    url: &str,
+    timeout: std::time::Duration,
+    github_token: Option<&str>,
+    accept_header: Option<&str>,
+    etag: Option<&reqwest::header::HeaderValue>,
+    follow_redirects: bool,
+) -> AppResult<reqwest::Response> {
     let mut current = Url::parse(url)
         .map_err(|error| AppError::forbidden_path(format!("market URL is invalid: {error}")))?;
     // One deadline covers DNS and every redirect hop. Per-hop Client timeouts use only the
@@ -333,6 +350,9 @@ async fn get_market_response_with_auth(
         let mut request = client
             .get(current.clone())
             .header(reqwest::header::USER_AGENT, "Bench-Extension-Host");
+        if let Some(tag) = etag.filter(|_| redirect_count == 0) {
+            request = request.header(reqwest::header::IF_NONE_MATCH, tag.clone());
+        }
         if redirect_count == 0 && is_org_api(&current) {
             if let Some(token) = github_token {
                 request = request.header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"));
@@ -345,8 +365,20 @@ async fn get_market_response_with_auth(
             .await
             .map_err(|_| market_timeout_error())?
             .map_err(|error| AppError::internal(format!("market request failed: {error}")))?;
+        if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+            if redirect_count != 0 || etag.is_none() {
+                return Err(AppError::invalid_input("Unexpected conditional response"));
+            }
+            return Ok(response);
+        }
         if !response.status().is_redirection() {
             return Ok(response);
+        }
+        if !follow_redirects {
+            return Err(AppError::new(
+                "MARKET_REDIRECT",
+                "Direct catalog URL required",
+            ));
         }
         if redirect_count == MAX_MARKET_REDIRECTS {
             return Err(AppError::forbidden_path("market redirect limit exceeded"));
@@ -420,29 +452,118 @@ pub(super) async fn download_market_asset_response(
     Ok(public)
 }
 
-/// 拉取 registry 目录（async 命令；reqwest rustls，自动接入已解锁的私有源与 PAT）。
-async fn fetch_registry<R: Runtime>(
-    app: &AppHandle<R>,
-) -> AppResult<(RegistryDoc, String, Option<zeroize::Zeroizing<String>>)> {
-    let (private_url, github_token) =
-        super::private_vault::resolve_active_market_credentials(app).await?;
-    let base = match private_url {
-        Some(url) => url,
-        None => registry::registry_base_url()?,
-    };
-    let url = registry::registry_index_url(&base);
-    let timeout = std::time::Duration::from_secs(30);
-    let mut response = get_market_response_with_auth(&url, timeout, None, None).await?;
-    if needs_access(response.status()) {
-        if let Some(api) = contents_api(&url) {
-            response =
-                authenticated_file(&api, github_token.as_deref().map(String::as_str), timeout)
-                    .await?;
-        }
+use super::private_vault::{current_source, MarketSource, SETTINGS_WRITE};
+
+mod catalog_session;
+pub(crate) mod offline_cache;
+mod preflight;
+use catalog_session::session;
+use preflight::Baseline;
+
+// Retain bounded, validated responses within one unlocked session. Never persist private metadata
+// or use a public endpoint's validator on the authenticated representation.
+#[derive(Clone)]
+struct ValidatedCatalog {
+    revision: String,
+    raw_json: Option<String>,
+    doc: RegistryDoc,
+}
+
+struct CatalogSnapshot {
+    source: MarketSource,
+    endpoint: String,
+    authenticated: bool,
+    tag: reqwest::header::HeaderValue,
+    doc: ValidatedCatalog,
+}
+
+pub(super) fn forget_catalog(preserve_for: Option<u64>) {
+    if let Ok(mut cache) = session() {
+        cache.rotate(preserve_for);
     }
+    let _ = REVIEW.replace(None);
+}
+
+impl CatalogSnapshot {
+    fn matches(&self, source: &MarketSource, endpoint: &str, authenticated: bool) -> bool {
+        self.source == *source && self.endpoint == endpoint && self.authenticated == authenticated
+    }
+}
+
+fn validator(
+    source: &MarketSource,
+    endpoint: &str,
+    authenticated: bool,
+) -> Option<reqwest::header::HeaderValue> {
+    session()
+        .ok()?
+        .find(source, endpoint, authenticated)
+        .map(|snapshot| snapshot.tag.clone())
+}
+
+async fn catalog_response(
+    source: &MarketSource,
+    token: Option<&str>,
+) -> AppResult<(
+    reqwest::Response,
+    String,
+    bool,
+    Option<reqwest::header::HeaderValue>,
+)> {
+    let url = registry::registry_index_url(&source.base);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let tag = validator(source, &url, false);
+    let response = market_request(
+        &url,
+        remaining_market_timeout(deadline)?,
+        None,
+        None,
+        tag.as_ref(),
+        source.builtin,
+    )
+    .await?;
+    if !source.builtin {
+        check_public_status(response.status())?;
+    }
+    if needs_access(response.status()) {
+        let Some(api) = contents_api(&url) else {
+            return Err(access_error(response.status(), false));
+        };
+        let token = token.ok_or_else(|| access_error(response.status(), false))?;
+        let tag = validator(source, &api, true);
+        let response = market_request(
+            &api,
+            remaining_market_timeout(deadline)?,
+            Some(token),
+            Some("application/vnd.github.raw+json"),
+            tag.as_ref(),
+            true,
+        )
+        .await?;
+        if needs_access(response.status()) {
+            return Err(access_error(response.status(), true));
+        }
+        return Ok((response, api, true, tag));
+    }
+    Ok((response, url, false, tag))
+}
+
+fn check_public_status(status: reqwest::StatusCode) -> AppResult<()> {
+    match status.as_u16() {
+        200 | 304 => Ok(()),
+        404 => Err(AppError::new("MARKET_INDEX_MISSING", "Catalog unavailable")),
+        401 | 403 => Err(AppError::new(
+            "MARKET_INDEX_PRIVATE",
+            "Anonymous access denied",
+        )),
+        _ => Err(AppError::new("MARKET_INDEX_HTTP", "Cannot read catalog")),
+    }
+}
+
+async fn read_catalog(response: reqwest::Response) -> AppResult<ValidatedCatalog> {
     if !response.status().is_success() {
         return Err(AppError::internal(format!(
-            "fetch registry {url}: HTTP {}",
+            "fetch registry: HTTP {}",
             response.status()
         )));
     }
@@ -469,30 +590,204 @@ async fn fetch_registry<R: Runtime>(
     let doc: RegistryDoc = serde_json::from_str(&text)
         .map_err(|e| AppError::invalid_input(format!("registry JSON invalid: {e}")))?;
     registry::validate_registry_doc(&doc)?;
-    Ok((doc, base, github_token))
+    let revision = records::digest(&text);
+    Ok(ValidatedCatalog {
+        revision,
+        raw_json: Some(text),
+        doc,
+    })
+}
+
+pub(super) async fn probe_public_catalog(base: &str) -> AppResult<(RegistryDoc, String)> {
+    let url = registry::registry_index_url(base);
+    let response = market_request(
+        &url,
+        std::time::Duration::from_secs(30),
+        None,
+        None,
+        None,
+        false,
+    )
+    .await?;
+    check_public_status(response.status())?;
+    read_catalog(response)
+        .await
+        .map(|catalog| (catalog.doc, catalog.revision))
+        .map_err(|error| match error.code.as_str() {
+            "EXTENSION_REGISTRY_TOO_LARGE" | "EXTENSION_MARKET_TIMEOUT" => error,
+            _ => AppError::new("MARKET_INDEX_FORMAT", "Unsupported catalog"),
+        })
+}
+
+async fn fetch_registry<R: Runtime>(
+    app: &AppHandle<R>,
+) -> AppResult<(
+    ValidatedCatalog,
+    MarketSource,
+    Option<zeroize::Zeroizing<String>>,
+)> {
+    // Serialize conditional requests per generation. Do not hold SETTINGS_WRITE
+    // while queued or downloading. A source change immediately gets a new queue.
+    let (source, queue) = {
+        let _guard = SETTINGS_WRITE.lock().await;
+        (current_source(app)?, session()?.requests.clone())
+    };
+    let _request = queue.lock().await;
+    let github_token = {
+        let _guard = SETTINGS_WRITE.lock().await;
+        source.check(&current_source(app)?)?;
+        if official_channel(&source) {
+            super::private_vault::read_saved_github_pat(app).await?
+        } else {
+            None
+        }
+    };
+    let (response, endpoint, authenticated, sent_tag) =
+        catalog_response(&source, github_token.as_deref().map(String::as_str)).await?;
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        let _guard = SETTINGS_WRITE.lock().await;
+        source.check(&current_source(app)?)?;
+        let doc = session()?
+            .find(&source, &endpoint, authenticated)
+            .filter(|s| Some(&s.tag) == sent_tag.as_ref())
+            .map(|s| s.doc.clone())
+            .ok_or_else(|| {
+                AppError::invalid_input("Conditional response without matching catalog")
+            })?;
+        return Ok((doc, source, github_token));
+    }
+    let tag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .filter(|v| v.as_bytes().len() <= 512 && response.url().as_str() == endpoint)
+        .cloned();
+    let doc = read_catalog(response).await?;
+    let _guard = SETTINGS_WRITE.lock().await;
+    source.check(&current_source(app)?)?;
+    session()?.replace(
+        &source,
+        tag.map(|tag| CatalogSnapshot {
+            source: source.clone(),
+            endpoint,
+            authenticated,
+            tag,
+            doc: doc.clone(),
+        }),
+    );
+    Ok((doc, source, github_token))
+}
+
+fn official_channel(source: &MarketSource) -> bool {
+    source.builtin && registry::is_official_registry(&source.base)
+}
+
+fn missing_key(source: &MarketSource) -> bool {
+    !official_channel(source)
+        && !signature::dev_mode_enabled()
+        && signature::configured_key_digest().is_none()
+}
+
+fn may_apply_revocation(source: &MarketSource, bound: bool) -> bool {
+    // Only the original default channel preserves legacy revocation without a receipt.
+    bound || (source.builtin && source.base == registry::OFFICIAL_REGISTRY_URL)
 }
 
 /// 浏览 market：拉目录 + 吊销强制禁用 + 与已装版本比对。
 #[tauri::command]
 pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
-    if !super::private_vault::is_unlocked() {
-        return Err(AppError::new(
-            "VAULT_LOCKED",
-            "Private extension center is locked. Enter your PIN to unlock.",
-        ));
-    }
-    let (doc, _base_url, _token) = fetch_registry(&app).await?;
-    for entry in &doc.extensions {
-        let _ = super::runtime::remember(entry);
-    }
+    let (expected, cell) = {
+        let _settings = SETTINGS_WRITE.lock().await;
+        let source = current_source(&app)?;
+        let cell = session()?.listing(&source);
+        (source, cell)
+    };
+    let result = cell
+        .get_or_init(|| build_listing(app.clone(), &expected))
+        .await;
+    let _settings = SETTINGS_WRITE.lock().await;
+    expected.check(&current_source(&app)?)?;
+    result.clone()
+}
 
-    // 吊销通道（spec §5.3）：强制禁用 + 警示信息回传。
-    let installed = ext_list_installed(app.clone()).unwrap_or_default();
-    let mut revoked_hits = Vec::new();
+async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<MarketListing> {
+    let fetched = fetch_registry(&app).await;
+    let _settings = SETTINGS_WRITE.lock().await;
+    expected.check(&current_source(&app)?)?;
+    let (
+        ValidatedCatalog {
+            mut doc,
+            revision,
+            raw_json,
+        },
+        source,
+        token,
+    ) = match fetched {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = super::private_vault::record_refresh(&app, expected, Err(&error.code));
+            return Err(error);
+        }
+    };
+    expected.check(&source)?;
+    let refresh_record_failed =
+        super::private_vault::record_refresh(&app, expected, Ok(&revision)).is_err();
+    let location = records::digest(&source.base);
+    // Persist plaintext offline catalog snapshots only for unauthenticated public sources;
+    // authenticated private metadata stays volatile in memory.
+    if token.is_none() {
+        if let (Some(raw), Ok(cache_root)) = (
+            raw_json.as_deref(),
+            app.path().app_data_dir().map(|d| d.join(CACHE_DIR_NAME)),
+        ) {
+            let now_unix = chrono::Utc::now().timestamp();
+            if let Ok(saved) = offline_cache::save_snapshot(
+                &cache_root,
+                &source.id,
+                &location,
+                &revision,
+                now_unix,
+                raw,
+            ) {
+                let _ = offline_cache::is_stale(&saved, now_unix);
+                let _ = offline_cache::unread_plugin_ids(
+                    &saved.seen_plugin_ids,
+                    doc.extensions.iter().map(|e| e.id.as_str()),
+                );
+            }
+        }
+    }
+    let _activation = super::activation::guard()?;
+    let installed = ext_list_installed(app.clone())?;
+    let mut excluded = std::collections::HashSet::new();
+    let mut unbound = std::collections::HashSet::new();
     for summary in &installed {
+        if let Some(receipt) = records::Receipt::read(&app, &summary.id)? {
+            if receipt.source_id != source.id || receipt.location_hash != location {
+                excluded.insert(summary.id.clone());
+            }
+        } else {
+            unbound.insert(summary.id.clone());
+        }
+    }
+    // Keep foreign entries out of both runtime selection and revocation handling.
+    doc.extensions.retain(|entry| !excluded.contains(&entry.id));
+    doc.revoked.retain(|entry| !excluded.contains(&entry.id));
+    let missing_verification_key = missing_key(&source);
+    // 吊销通道（spec §5.3）：强制禁用 + 警示信息回传。
+    let mut revoked_hits = Vec::new();
+    let mut revoke_failure = None;
+    for summary in &installed {
+        // Keep the catalog's own yanked versions unavailable even when it cannot disable local copies.
+        if !may_apply_revocation(&source, !unbound.contains(&summary.id)) {
+            continue;
+        }
         if let Some(reason) = registry::revoke_hit(&doc, &summary.id, &summary.version) {
             if let Some(dir) = installed_extension_dir(&app, &summary.id) {
-                if fs::write(dir.join(EXT_DISABLED_MARKER), "").is_ok() && summary.enabled {
+                let disabled = super::activation::revoke(&dir);
+                let stopped = super::commands::stop_extension(&app, &summary.id);
+                if let Err(error) = disabled.and(stopped) {
+                    revoke_failure.get_or_insert(error);
+                } else if !summary.revoked {
                     audit::record(
                         &app,
                         AuditEvent::RevokeHit,
@@ -509,14 +804,33 @@ pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
             });
         }
     }
-    // 吊销后重读安装状态（禁用状态可能已变化）。
-    let installed = ext_list_installed(app.clone()).unwrap_or_default();
+    if let Some(error) = revoke_failure {
+        return Err(error);
+    }
+    // The DTO below uses only installed ID and version, unaffected by disabling.
+    drop(_activation);
     let installed_by_id: std::collections::BTreeMap<String, &ExtensionSummary> =
         installed.iter().map(|s| (s.id.clone(), s)).collect();
     let host_version = app.package_info().version.to_string();
 
     let mut extensions = Vec::new();
     for entry in &doc.extensions {
+        let discovery = entry
+            .discovery()
+            .filter(|details| registry::revoke_hit(&doc, &entry.id, &details.version).is_none());
+        let claim_required = unbound.contains(&entry.id);
+        // A previously cached plan does not attest to this catalog entry.
+        let verified = entry
+            .description
+            .as_ref()
+            .and_then(|desc| desc.requirements.as_ref())
+            .filter(|notice| {
+                !missing_verification_key
+                    && registry::revoke_hit(&doc, &entry.id, &notice.version).is_none()
+                    && runtime_notice(entry, &notice.version).is_some()
+                    && super::runtime::remember(entry).is_ok()
+            })
+            .map(|notice| notice.version.as_str());
         let installed_version = installed_by_id.get(&entry.id).map(|s| s.version.clone());
         let versions = entry
             .versions
@@ -529,9 +843,17 @@ pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
                 let installed = installed_version
                     .as_deref()
                     .is_some_and(|v| v == version.version);
-                let update_available = installed_version.as_deref().is_some_and(|v| {
-                    super::manifest::semver_at_least(&version.version, v) && v != version.version
-                });
+                let runtime_unavailable = verified != Some(version.version.as_str());
+                let platform_unsupported = discovery
+                    .as_ref()
+                    .is_some_and(|d| d.excludes_host(&version.version));
+                let update_available = !platform_unsupported
+                    && !runtime_unavailable
+                    && !claim_required
+                    && installed_version.as_deref().is_some_and(|v| {
+                        super::manifest::semver_at_least(&version.version, v)
+                            && v != version.version
+                    });
                 MarketVersionDto {
                     version: version.version.clone(),
                     engines_bench: version.engines.bench.clone(),
@@ -540,12 +862,16 @@ pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
                     yanked: version.yanked
                         || registry::revoke_hit(&doc, &entry.id, &version.version).is_some(),
                     compatible,
+                    runtime_unavailable,
+                    platform_unsupported,
                     installed,
                     update_available,
                 }
             })
             .collect();
         extensions.push(MarketExtensionDto {
+            discovery,
+            claim_required,
             id: entry.id.clone(),
             display_en: entry.display.en.clone(),
             display_zh: entry.display.zh.clone(),
@@ -557,6 +883,8 @@ pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
     }
 
     Ok(MarketListing {
+        refresh_record_failed,
+        missing_verification_key,
         updated_at: doc.updated_at.clone(),
         extensions,
         revoked_hits,
@@ -713,6 +1041,15 @@ fn cache_dir<R: Runtime>(app: &AppHandle<R>) -> AppResult<PathBuf> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketInstallPreview {
+    pub catalog_revision: String,
+    pub package_sha256: String,
+    pub platforms: Vec<String>,
+    pub host_requirement: String,
+    pub payload_bytes: u64,
+    pub added_commands: Option<Vec<String>>,
+    pub review_id: String,
+    pub source_location: String,
+    pub claim_required: bool,
     pub id: String,
     pub version: String,
     pub display_en: String,
@@ -734,23 +1071,60 @@ fn runtime_notice(entry: &RegistryEntry, version: &str) -> Option<registry::Runt
         .cloned()
 }
 
-static REVIEW: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
-
-/// 预览目录：`$APPDATA/extension-cache/preview/<id>-<version>/`。
-fn preview_dir<R: Runtime>(
-    app: &AppHandle<R>,
-    extension_id: &str,
+fn check_review_entry(
+    doc: &RegistryDoc,
+    reviewed: &RegistryEntry,
     version: &str,
-) -> AppResult<PathBuf> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| AppError::internal(format!("resolve app data dir failed: {e}")))?;
-    let dir = dir
-        .join(CACHE_DIR_NAME)
-        .join("preview")
-        .join(format!("{extension_id}-{version}"));
-    Ok(dir)
+    reviewed_revision: &str,
+    current_revision: &str,
+) -> AppResult<()> {
+    let mut entries = doc.extensions.iter().filter(|item| item.id == reviewed.id);
+    if entries.next() != Some(reviewed)
+        || entries.next().is_some()
+        || !reviewed
+            .versions
+            .iter()
+            .any(|v| v.version == version && !v.yanked)
+    {
+        return Err(AppError::new(
+            "MARKET_ENTRY_CHANGED",
+            "Catalog changed. Review the plugin again.",
+        ));
+    }
+    if registry::revoke_hit(doc, &reviewed.id, version).is_some() {
+        return Err(AppError::new(
+            "EXTENSION_REVOKED",
+            "Plugin revoked after preview",
+        ));
+    }
+    if current_revision != reviewed_revision {
+        return Err(AppError::new(
+            "MARKET_ENTRY_CHANGED",
+            "Catalog revision changed. Review again.",
+        ));
+    }
+    Ok(())
+}
+
+struct InstallReview {
+    revision: String,
+    baseline: Baseline,
+    entry: RegistryEntry,
+    claim_required: bool,
+    receipt: records::Receipt,
+    manifest: ExtensionManifest,
+    id: String,
+    version: String,
+    source: MarketSource,
+}
+
+mod preview;
+static REVIEW: preview::Pending<InstallReview> = preview::Pending::new();
+
+#[tauri::command]
+pub async fn ext_market_cancel(review_id: String) -> AppResult<()> {
+    drop(REVIEW.claim(&review_id)?);
+    Ok(())
 }
 
 /// 安装第一步（spec §6.1 步骤 1-9）：下载 → 校验 → 解压到预览目录，
@@ -779,8 +1153,23 @@ pub async fn ext_market_prepare(
             "Private extension center is locked. Enter your PIN to unlock.",
         ));
     }
+    REVIEW.replace(None)?;
     // 步骤 1-2：拉目录并解析条目（yanked 拒绝）。
-    let (doc, active_base_url, github_token) = fetch_registry(&app).await?;
+    let (
+        ValidatedCatalog {
+            doc,
+            revision,
+            raw_json: _,
+        },
+        source,
+        github_token,
+    ) = fetch_registry(&app).await?;
+    if missing_key(&source) {
+        return Err(AppError::new(
+            "MARKET_KEY_MISSING",
+            "Configure a valid verification key before installation",
+        ));
+    }
     let entry: &RegistryEntry = doc
         .extensions
         .iter()
@@ -797,10 +1186,35 @@ pub async fn ext_market_prepare(
                 "extension `{extension_id}` version `{version}` not found in registry"
             ))
         })?;
+    let official = official_channel(&source);
+    let signer = if official || signature::dev_mode_enabled() {
+        None
+    } else {
+        std::env::var(signature::REGISTRY_PUBKEY_ENV)
+            .ok()
+            .map(|k| records::digest(k.trim()))
+    };
+    let receipt = records::Receipt {
+        source_id: source.id.clone(),
+        location_hash: records::digest(&source.base),
+        manifest_hash: None,
+        official,
+        plugin_id: extension_id.clone(),
+        version: version.clone(),
+        sha256: version_entry.sha256.clone(),
+        signer,
+        channel: "market".into(),
+    };
+    let installed = installed_extension_dir(&app, &extension_id)
+        .ok_or_else(|| AppError::invalid_input("Invalid extension path"))?;
+    let claim_required = receipt.needs_claim(
+        &app,
+        installed
+            .try_exists()
+            .map_err(|e| AppError::io(e.to_string()))?,
+    )?;
+    let baseline = Baseline::capture(&app, &installed, &extension_id)?;
     let requirements = runtime_notice(entry, &version);
-    *REVIEW
-        .lock()
-        .map_err(|_| AppError::internal("review lock unavailable"))? = None;
     if version_entry.yanked {
         return Err(AppError::invalid_input(format!(
             "extension `{extension_id}` version `{version}` has been yanked"
@@ -820,6 +1234,12 @@ pub async fn ext_market_prepare(
             version_entry.download_url
         )));
     }
+    if entry.discovery().is_some_and(|d| d.excludes_host(&version)) {
+        return Err(AppError::new(
+            "MARKET_PLATFORM_UNSUPPORTED",
+            "Unsupported release platform",
+        ));
+    }
     // registry 声明的 engines 预检（与产物 manifest 双重校验）。
     let host_version = app.package_info().version.to_string();
     let probe = ManifestEnginesProbe {
@@ -835,16 +1255,25 @@ pub async fn ext_market_prepare(
     if requirements.is_none() {
         return Err(AppError::invalid_input("Runtime declaration required"));
     }
-    super::runtime::remember(entry)?;
+    {
+        let _guard = SETTINGS_WRITE.lock().await;
+        source.check(&current_source(&app)?)?;
+        super::runtime::remember(entry)?;
+    }
     super::runtime::require(&extension_id, &version).await?;
-    let staging_dir = preview_dir(&app, &extension_id, &version)?;
-    let _ = fs::remove_dir_all(&staging_dir);
-    fs::create_dir_all(&staging_dir)
-        .map_err(|e| AppError::io(format!("create preview dir: {e}")))?;
-    let zip_path = cache_dir(&app)?.join(format!("{extension_id}-{version}.zip"));
+    let preview = preview::Preview::create(&cache_dir(&app)?)?;
+    let staging_dir = preview.bundle();
+    let zip_path = preview.archive();
 
     // 管线主体；任一步失败 → 清理 staging + 临时 zip（prepare 无审计事件）。
     let prepared = async {
+        if version_entry.size == 0 || version_entry.size > MAX_DOWNLOAD_BYTES {
+            return Err(AppError::invalid_input("Invalid declared package size"));
+        }
+        super::capacity::require(
+            super::capacity::available(&staging_dir)?,
+            version_entry.size,
+        )?;
         // 步骤 3：下载（content-length 预检 + 流式上限，支持私有 GitHub Release 鉴权）。
         let mut response = download_market_asset_response(
             &version_entry.download_url,
@@ -860,9 +1289,9 @@ pub async fn ext_market_prepare(
             )));
         }
         if let Some(length) = response.content_length() {
-            if length > MAX_DOWNLOAD_BYTES {
+            if length != version_entry.size {
                 return Err(AppError::forbidden_path(format!(
-                    "download exceeds size limit (content-length {length})"
+                    "download differs from declared size (content-length {length})"
                 )));
             }
         }
@@ -876,7 +1305,7 @@ pub async fn ext_market_prepare(
             .map_err(|e| AppError::internal(format!("read download chunk: {e}")))?
         {
             downloaded += chunk.len() as u64;
-            if downloaded > MAX_DOWNLOAD_BYTES {
+            if downloaded > version_entry.size {
                 return Err(AppError::forbidden_path(
                     "download exceeds size limit (possible malicious archive)",
                 ));
@@ -888,7 +1317,6 @@ pub async fn ext_market_prepare(
         drop(zip_file);
 
         // 步骤 4-9：整包校验 → 解压 → manifest/签名/完整性（可测核心）。
-        let official_source = registry::is_official_registry(&active_base_url);
         let manifest = verify_staged_package(
             &zip_path,
             &staging_dir,
@@ -897,8 +1325,9 @@ pub async fn ext_market_prepare(
             version_entry,
             &host_version,
             None,
-            official_source,
+            official,
         )?;
+        source.check(&current_source(&app)?)?;
         Ok(manifest)
     }
     .await;
@@ -907,13 +1336,38 @@ pub async fn ext_market_prepare(
     let _ = fs::remove_file(&zip_path);
     match prepared {
         Ok(manifest) => {
-            if requirements.is_some() {
-                *REVIEW
-                    .lock()
-                    .map_err(|_| AppError::internal("review lock unavailable"))? =
-                    Some((extension_id.clone(), version.clone()));
-            }
+            let _guard = SETTINGS_WRITE.lock().await;
+            source.check(&current_source(&app)?)?;
+            let review_id = preview.id.clone();
+            let source_location = source.base.clone();
+            let added_commands = baseline.added(&manifest.acl.commands);
+            REVIEW.replace(Some((
+                preview,
+                InstallReview {
+                    revision: revision.clone(),
+                    baseline,
+                    entry: entry.clone(),
+                    claim_required,
+                    receipt,
+                    manifest: manifest.clone(),
+                    id: extension_id.clone(),
+                    version: version.clone(),
+                    source,
+                },
+            )))?;
             Ok(MarketInstallPreview {
+                added_commands,
+                catalog_revision: revision,
+                package_sha256: version_entry.sha256.clone(),
+                platforms: manifest
+                    .platforms
+                    .clone()
+                    .unwrap_or_else(|| vec!["macos".into(), "windows".into()]),
+                host_requirement: manifest.engines.bench.clone(),
+                payload_bytes: manifest.files.iter().map(|file| file.size).sum(),
+                review_id,
+                source_location,
+                claim_required,
                 requirements,
                 id: manifest.id.clone(),
                 version: manifest.version.clone(),
@@ -925,7 +1379,6 @@ pub async fn ext_market_prepare(
             })
         }
         Err(error) => {
-            let _ = fs::remove_dir_all(&staging_dir);
             audit::record(
                 &app,
                 AuditEvent::VerifyFail,
@@ -946,23 +1399,33 @@ pub async fn ext_market_commit(
     extension_id: String,
     version: String,
     requirements_accepted: bool,
+    review_id: String,
+    claim_accepted: bool,
 ) -> AppResult<()> {
     let _guard = super::mutation_guard()?;
+    let (preview, mut review) = REVIEW
+        .claim(&review_id)?
+        .filter(|(_, r)| {
+            requirements_accepted
+                && (!r.claim_required || claim_accepted)
+                && r.id == extension_id
+                && r.version == version
+        })
+        .ok_or_else(|| AppError::invalid_input("Review runtime requirements before installing"))?;
+    review.source.check(&current_source(&app)?)?;
+    // Do not hold the settings lock over network I/O. Recheck the generation before promotion.
+    let (latest, source, _) = fetch_registry(&app).await?;
+    review.source.check(&source)?;
+    check_review_entry(
+        &latest.doc,
+        &review.entry,
+        &version,
+        &review.revision,
+        &latest.revision,
+    )?;
     super::runtime::require(&extension_id, &version).await?;
-    let reviewed = REVIEW
-        .lock()
-        .map_err(|_| AppError::internal("review lock unavailable"))?
-        .take();
-    if !super::private_vault::is_unlocked()
-        || !requirements_accepted
-        || reviewed
-            .as_ref()
-            .is_none_or(|(id, v)| id != &extension_id || v != &version)
-    {
-        return Err(AppError::invalid_input(
-            "Review runtime requirements before installing",
-        ));
-    }
+    let _settings = SETTINGS_WRITE.lock().await;
+    review.source.check(&current_source(&app)?)?;
     if !super::manifest::is_valid_extension_id(&extension_id) {
         return Err(AppError::invalid_input(format!(
             "invalid extension id `{extension_id}`"
@@ -973,7 +1436,7 @@ pub async fn ext_market_commit(
             "invalid extension version `{version}`"
         )));
     }
-    let staging_dir = preview_dir(&app, &extension_id, &version)?;
+    let staging_dir = preview.bundle();
     let result = async {
         let manifest_path = staging_dir.join(MANIFEST_FILE);
         if !manifest_path.is_file() {
@@ -984,7 +1447,8 @@ pub async fn ext_market_commit(
         let manifest_text = fs::read_to_string(&manifest_path)
             .map_err(|e| AppError::invalid_input(format!("read staged manifest: {e}")))?;
         let manifest = ExtensionManifest::parse(&manifest_text)?;
-        if manifest.id != extension_id || manifest.version != version {
+        if manifest != review.manifest || manifest.id != extension_id || manifest.version != version
+        {
             return Err(AppError::forbidden_path(
                 "staged manifest does not match the requested install",
             ));
@@ -997,28 +1461,44 @@ pub async fn ext_market_commit(
                 manifest.id, manifest.engines.bench
             )));
         }
+        let canonical = signature::canonical_manifest_text(&manifest_text)?;
+        review.receipt.manifest_hash = Some(records::digest(&canonical));
+        review.receipt.verify_open(&manifest, &canonical)?;
         integrity::verify_bundle_integrity(&staging_dir, &manifest)?;
         records::check_version_monotonic(&app, &manifest.id, &manifest.version)?;
 
         let installed_dir = installed_extension_dir(&app, &extension_id).ok_or_else(|| {
             AppError::invalid_input(format!("invalid extension id `{extension_id}`"))
         })?;
+        if Baseline::capture(&app, &installed_dir, &extension_id)? != review.baseline {
+            return Err(AppError::new(
+                "MARKET_ENTRY_CHANGED",
+                "Installed state changed. Review again.",
+            ));
+        }
+        if review.receipt.needs_claim(
+            &app,
+            installed_dir
+                .try_exists()
+                .map_err(|e| AppError::io(e.to_string()))?,
+        )? != review.claim_required
+        {
+            return Err(AppError::new(
+                "MARKET_BINDING_CONFLICT",
+                "Installation changed after review.",
+            ));
+        }
         let extensions_root = installed_dir
             .parent()
             .map(Path::to_path_buf)
             .ok_or_else(|| AppError::internal("resolve extensions root failed"))?;
         let final_dir = extensions_root.join(&extension_id);
-        if let Some(window) =
-            app.get_webview_window(&super::url::extension_window_label(&extension_id))
-        {
-            window
-                .destroy()
-                .map_err(|e| AppError::internal(format!("close extension: {e}")))?;
-        }
-        super::acl::revoke_extension_permissions(&extension_id);
+        let _activation = super::activation::guard()?;
+        super::commands::stop_extension(&app, &extension_id)?;
         extraction::promote_staged_bundle(&staging_dir, &final_dir, || {
-            records::record_verified_version(&app, &manifest.id, &manifest.version)
+            review.receipt.persist(&app)
         })?;
+        super::activation::retired(&final_dir);
         if let Ok(marker) = records::removal_marker(&app, &extension_id) {
             let _ = fs::remove_file(marker);
         }
@@ -1033,8 +1513,7 @@ pub async fn ext_market_commit(
     }
     .await;
 
-    // 清理预览目录（成功时已被 rename 走；失败时清理残留）。
-    let _ = fs::remove_dir_all(&staging_dir);
+    drop(preview);
     if let Err(error) = result {
         audit::record(
             &app,
@@ -1192,6 +1671,9 @@ pub(super) fn sha256_and_size(path: &Path) -> AppResult<(String, u64)> {
 }
 
 #[cfg(test)]
+mod release_checks;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
@@ -1219,6 +1701,125 @@ mod tests {
   ],
   "signature": "untrusted comment: bench test sig\nRUQBAgMEBQYHCEBrRau//nbRO+afsKe966zXO5HvL25WTHSyPlEDVa9Xh2sPHyu0JPVvKeOG7jwpaSFImZHcUbJ8aRSauSXTvAo=\ntrusted comment: fake-ext@1.0.0\nIMRjs1pxhOrlYHZUrCJk+Ou6htk77gEwX66NzVZvR2RpyPQ/9VI8QCJ/8bET4l9qOprMMfeW2xDOHmI+9hCbCg==\n"
 }"#;
+
+    /// Opt-in cross-repository check. The caller supplies a fresh, isolated staging directory.
+    #[test]
+    fn custom_alias_cannot_claim_official_status_or_disable_legacy_installations() {
+        let mut source = MarketSource {
+            id: "custom".into(),
+            builtin: false,
+            base: registry::OFFICIAL_REGISTRY_URL.into(),
+            generation: 1,
+        };
+        assert!(!official_channel(&source));
+        assert!(!may_apply_revocation(&source, false));
+        assert!(may_apply_revocation(&source, true));
+        source.builtin = true;
+        assert!(official_channel(&source));
+        assert!(may_apply_revocation(&source, false));
+    }
+
+    #[test]
+    fn custom_catalog_access_does_not_suggest_organization_credentials() {
+        for (status, code) in [
+            (401, "MARKET_INDEX_PRIVATE"),
+            (403, "MARKET_INDEX_PRIVATE"),
+            (404, "MARKET_INDEX_MISSING"),
+            (503, "MARKET_INDEX_HTTP"),
+        ] {
+            assert_eq!(
+                check_public_status(reqwest::StatusCode::from_u16(status).unwrap())
+                    .unwrap_err()
+                    .code,
+                code
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a local official registry, matching release ZIP and fresh staging path"]
+    fn verify_official_release_archive() {
+        super::release_checks::verify_release();
+    }
+
+    #[test]
+    fn review_rejects_changed_removed_duplicate_and_revoked_entries() {
+        let mut doc: RegistryDoc = serde_json::from_value(serde_json::json!({
+            "schemaVersion":1,"extensions":[{"id":"sample","display":{"en":"Sample"},
+            "versions":[{"version":"1.0.0","size":124,"sha256":"a".repeat(64),
+            "engines":{"bench":"*"},"downloadUrl":"https://example.org/plugin.zip"}]}]
+        }))
+        .unwrap();
+        let entry = doc.extensions[0].clone();
+        let valid = |doc: &RegistryDoc| check_review_entry(doc, &entry, "1.0.0", "a", "a").is_ok();
+        assert_eq!(
+            check_review_entry(&doc, &entry, "1.0.0", "a", "b")
+                .unwrap_err()
+                .code,
+            "MARKET_ENTRY_CHANGED"
+        );
+        assert!(valid(&doc));
+        doc.extensions[0].versions[0].sha256 = "b".repeat(64);
+        assert!(!valid(&doc));
+        doc.extensions.clear();
+        assert!(!valid(&doc));
+        doc.extensions.extend([entry.clone(), entry.clone()]);
+        assert!(!valid(&doc));
+        doc.extensions.pop();
+        doc.revoked.push(
+            serde_json::from_value(serde_json::json!({
+                "id":"sample","versions":"*","reason":"withdrawn"
+            }))
+            .unwrap(),
+        );
+        assert!(!valid(&doc));
+    }
+
+    #[test]
+    fn catalog_validator_is_bound_to_generation_endpoint_and_auth() {
+        let source = MarketSource {
+            id: "alpha".into(),
+            builtin: false,
+            base: "https://example.org".into(),
+            generation: 2,
+        };
+        let endpoint = "https://example.org/registry.json";
+        let cached = CatalogSnapshot {
+            source: source.clone(),
+            endpoint: endpoint.into(),
+            authenticated: false,
+            tag: reqwest::header::HeaderValue::from_static("\"revision-1\""),
+            doc: ValidatedCatalog {
+                revision: "sample".into(),
+                raw_json: None,
+                doc: RegistryDoc {
+                    schema_version: 1,
+                    updated_at: None,
+                    extensions: vec![],
+                    revoked: vec![],
+                },
+            },
+        };
+        assert!(cached.matches(&source, endpoint, false));
+        assert!(!cached.matches(&source, endpoint, true));
+        assert!(!cached.matches(&source, "https://example.net/registry.json", false));
+        assert!(!cached.matches(
+            &MarketSource {
+                generation: 3,
+                ..source.clone()
+            },
+            endpoint,
+            false
+        ));
+        assert!(!cached.matches(
+            &MarketSource {
+                id: "beta".into(),
+                ..source
+            },
+            endpoint,
+            false
+        ));
+    }
 
     #[test]
     fn market_redirects_are_reparsed_and_revalidated() {
@@ -1314,7 +1915,7 @@ mod tests {
 
     static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-    fn temp_root(tag: &str) -> PathBuf {
+    pub(super) fn temp_root(tag: &str) -> PathBuf {
         let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
             "bench-ext-market-{tag}-{}-{unique}",
