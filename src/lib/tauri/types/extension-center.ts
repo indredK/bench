@@ -233,3 +233,62 @@ export interface RuntimeReport {
     { version: string; required: string[]; optional: string[]; zh: string; en: string }
   >
 }
+
+export interface DeviceIdentityDto {
+  deviceId: string
+  publicKeyB64: string
+  fingerprintSha256: string
+  enrollRequestJson: string
+}
+
+export interface EncryptedVersionDto {
+  version: string
+  platforms: string[]
+  enginesBench: string
+  plaintextSize: number
+  yanked: boolean
+}
+
+export interface EncryptedPluginDto {
+  id: string
+  displayEn: string
+  displayZh: string | null
+  versions: EncryptedVersionDto[]
+}
+
+export interface EncryptedCatalogViewDto {
+  sourceId: string
+  revision: number
+  expiresAt: string
+  plugins: EncryptedPluginDto[]
+  revokedCount: number
+}
+
+export interface PluginDataAccounting {
+  codeBytes: number
+  configBytes: number
+  userDataBytes: number
+  cacheBytes: number
+  sharedRuntimeBytes: number
+}
+
+export type TaskLane = "network" | "cpu" | "deviceStream"
+export type TaskState = "queued" | "running" | "paused" | "cancelled" | "failed" | "completed"
+
+export interface BackgroundTask {
+  taskId: string
+  owner: string
+  idempotencyKey: string
+  lane: TaskLane
+  state: TaskState
+  progressPct: number
+  checkpoint: string | null
+  outputRef: string | null
+  attempts: number
+}
+
+export interface WorkflowPreviewDto {
+  workflowId: string
+  orderedSteps: string[]
+  stepCount: number
+}

@@ -2722,6 +2722,27 @@
       "cache": "Package cache",
       "empty": "No entries yet"
     },
+    "tabEncrypted": "Encrypted & Tasks",
+    "encrypted": {
+      "deviceTitle": "Device Identity (Keychain Managed)",
+      "copyEnroll": "Copy Enroll Request",
+      "copied": "Copied device enrollment request JSON",
+      "deviceId": "Device ID",
+      "fingerprint": "Public Key Fingerprint",
+      "sourceTitle": "Public Encrypted Registry (Zero-PAT Anonymous Decrypt)",
+      "revision": "Revision #{{rev}}",
+      "urlPlaceholder": "Enter public encrypted registry HTTPS base URL",
+      "pubkeyPlaceholder": "Paste publisher Ed25519 root public key (Base64)",
+      "fetchBtn": "Fetch & Decrypt",
+      "fetchSuccess": "Verified signature and decrypted catalog",
+      "installBtn": "Install v{{version}}",
+      "installSuccess": "Encrypted plugin verified and installed",
+      "tasksTitle": "Unified Background Tasks & Workflow DAG Preview",
+      "workflowMedia": "Media Ingest DAG",
+      "workflowBriefing": "Work Briefing DAG",
+      "dagOrder": "Topological Order ({{id}})",
+      "tasksEmpty": "No persisted background tasks"
+    },
     "tabDiagnostics": "Diagnostics",
     "market": {
       "reinstall": "Reinstall",

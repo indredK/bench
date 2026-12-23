@@ -211,7 +211,51 @@ export type {
   SidecarResourceSnapshot,
 }
 
-import type { RuntimeAction } from "@/lib/tauri/types/extension-center"
+import type { RuntimeAction, TaskLane } from "@/lib/tauri/types/extension-center"
 export function manageRuntime(action: RuntimeAction, ids: string[] = []) {
   return invokeTauriCommand(TAURI_COMMANDS.extensionHost.runtime, { action, ids })
+}
+
+export function getV2DeviceStatus() {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.v2DeviceStatus)
+}
+
+export function fetchV2EncryptedCatalog(baseUrl: string, rootPubkeyB64: string) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.v2FetchCatalog, {
+    baseUrl,
+    rootPubkeyB64,
+  })
+}
+
+export function installV2EncryptedPlugin(params: {
+  baseUrl: string
+  rootPubkeyB64: string
+  pluginId: string
+  version: string
+}) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.v2InstallPlugin, params)
+}
+
+export function getPluginDataAccounting(pluginId: string) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.dataAccounting, { pluginId })
+}
+
+export function listBackgroundTasks() {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.tasksList)
+}
+
+export function submitBackgroundTask(owner: string, idempotencyKey: string, lane: TaskLane) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.tasksSubmit, {
+    owner,
+    idempotencyKey,
+    lane,
+  })
+}
+
+export function cancelBackgroundTask(taskId: string) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.tasksCancel, { taskId })
+}
+
+export function previewWorkflowDag(workflowId: string) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.workflowsPreview, { workflowId })
 }

@@ -2722,6 +2722,27 @@
       "cache": "安装包缓存",
       "empty": "暂无记录"
     },
+    "tabEncrypted": "密文源与任务",
+    "encrypted": {
+      "deviceTitle": "本机设备身份（Keychain 托管）",
+      "copyEnroll": "复制授权请求",
+      "copied": "已复制设备授权请求 JSON",
+      "deviceId": "设备 ID",
+      "fingerprint": "公钥指纹",
+      "sourceTitle": "公开密文源（免 GitHub 令牌匿名解密）",
+      "revision": "修订 #{{rev}}",
+      "urlPlaceholder": "输入公开密文源 HTTPS 基址",
+      "pubkeyPlaceholder": "粘贴发布者 Ed25519 根公钥（Base64）",
+      "fetchBtn": "匿名拉取并解密",
+      "fetchSuccess": "已验证签名并解密密文目录",
+      "installBtn": "匿名安装 v{{version}}",
+      "installSuccess": "密文插件已完成校验并安装",
+      "tasksTitle": "统一后台任务与工作流预演",
+      "workflowMedia": "媒体入库 DAG",
+      "workflowBriefing": "工作简报 DAG",
+      "dagOrder": "拓扑执行顺序（{{id}}）",
+      "tasksEmpty": "当前没有持久化后台任务"
+    },
     "tabDiagnostics": "诊断",
     "market": {
       "reinstall": "重新安装",

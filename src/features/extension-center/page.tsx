@@ -18,6 +18,7 @@ import {
   Loader2,
   Lock,
   RefreshCw,
+  ShieldCheck,
 } from "lucide-react"
 
 import { DestructiveConfirmDialog } from "@/components/common/DestructiveConfirmDialog"
@@ -53,7 +54,8 @@ import {
 import type { ExtensionSummary } from "@/lib/tauri/types/extension-center"
 
 import { RuntimeManager } from "./components/RuntimeManager"
-type TabKey = "runtime" | "installed" | "market" | "diagnostics"
+import { EncryptedAndTasksPanel } from "./components/EncryptedAndTasksPanel"
+type TabKey = "runtime" | "installed" | "market" | "encrypted" | "diagnostics"
 
 export default function ExtensionCenterPage() {
   const { t } = useTranslation()
@@ -313,13 +315,18 @@ export default function ExtensionCenterPage() {
                 badge: unreadMarketIds.size,
               },
               { id: "runtime", icon: <Cpu />, label: t("extensionCenter.runtime.title") },
+              {
+                id: "encrypted",
+                icon: <ShieldCheck />,
+                label: t("extensionCenter.tabEncrypted"),
+              },
               { id: "diagnostics", icon: <Activity />, label: t("extensionCenter.tabDiagnostics") },
             ]}
           />
         }
         actions={
           <div className="flex items-center gap-1.5">
-            {tab !== "diagnostics" && tab !== "runtime" && (
+            {tab !== "diagnostics" && tab !== "runtime" && tab !== "encrypted" && (
               <Button
                 variant="outline"
                 size="sm"
@@ -356,7 +363,7 @@ export default function ExtensionCenterPage() {
         }
       />
 
-      {tab !== "diagnostics" && tab !== "runtime" && (
+      {tab !== "diagnostics" && tab !== "runtime" && tab !== "encrypted" && (
         <div className="flex shrink-0 items-center gap-2">
           <div className="min-w-0 flex-1">
             <CatalogToolbar filter={filter} count={count} total={total} />
@@ -528,6 +535,7 @@ export default function ExtensionCenterPage() {
                 proceed={prepareInstall}
               />
             )}
+            {tab === "encrypted" && <EncryptedAndTasksPanel onInstalled={() => void refresh()} />}
             {tab === "diagnostics" && <DiagnosticsPanel />}
           </>
         )}

@@ -32,6 +32,7 @@ pub mod market;
 pub mod private_vault;
 pub mod records;
 pub mod registry;
+pub mod roadmap_commands;
 pub mod runtime;
 pub mod sidecar;
 pub mod signature;

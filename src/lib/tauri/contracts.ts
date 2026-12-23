@@ -27,6 +27,12 @@ import type {
   SourceRemoval,
   PrivateVaultStatus,
   SidecarResourceSnapshot,
+  DeviceIdentityDto,
+  EncryptedCatalogViewDto,
+  PluginDataAccounting,
+  BackgroundTask,
+  TaskLane,
+  WorkflowPreviewDto,
 } from "@/lib/tauri/types/extension-center"
 import type {
   BrowserExtensionExport,
@@ -1095,6 +1101,27 @@ export const TAURI_COMMAND_CONTRACTS = {
     },
     void
   >()("ext_market_commit"),
+  ext_v2_device_status: defineTauriCommand<undefined, DeviceIdentityDto>()("ext_v2_device_status"),
+  ext_v2_fetch_catalog: defineTauriCommand<
+    { baseUrl: string; rootPubkeyB64: string },
+    EncryptedCatalogViewDto
+  >()("ext_v2_fetch_catalog"),
+  ext_v2_install_plugin: defineTauriCommand<
+    { baseUrl: string; rootPubkeyB64: string; pluginId: string; version: string },
+    OperationResult
+  >()("ext_v2_install_plugin"),
+  ext_data_accounting: defineTauriCommand<{ pluginId: string }, PluginDataAccounting>()(
+    "ext_data_accounting",
+  ),
+  ext_tasks_list: defineTauriCommand<undefined, BackgroundTask[]>()("ext_tasks_list"),
+  ext_tasks_submit: defineTauriCommand<
+    { owner: string; idempotencyKey: string; lane: TaskLane },
+    BackgroundTask
+  >()("ext_tasks_submit"),
+  ext_tasks_cancel: defineTauriCommand<{ taskId: string }, boolean>()("ext_tasks_cancel"),
+  ext_workflows_preview: defineTauriCommand<{ workflowId: string }, WorkflowPreviewDto>()(
+    "ext_workflows_preview",
+  ),
   ext_diagnostics: defineTauriCommand<undefined, ExtensionDiagnostics>()("ext_diagnostics"),
   native_app_market_list: defineTauriCommand<undefined, NativeAppMarketItem[]>()(
     "native_app_market_list",
@@ -1530,6 +1557,14 @@ export const TAURI_COMMANDS = {
     marketPrepare: commandName("ext_market_prepare"),
     marketCancel: commandName("ext_market_cancel"),
     marketCommit: commandName("ext_market_commit"),
+    v2DeviceStatus: commandName("ext_v2_device_status"),
+    v2FetchCatalog: commandName("ext_v2_fetch_catalog"),
+    v2InstallPlugin: commandName("ext_v2_install_plugin"),
+    dataAccounting: commandName("ext_data_accounting"),
+    tasksList: commandName("ext_tasks_list"),
+    tasksSubmit: commandName("ext_tasks_submit"),
+    tasksCancel: commandName("ext_tasks_cancel"),
+    workflowsPreview: commandName("ext_workflows_preview"),
     diagnostics: commandName("ext_diagnostics"),
   },
   nativeApps: {
@@ -1960,6 +1995,14 @@ export const TAURI_COMMAND_ARG_KEYS = {
     "reviewId",
     "claimAccepted",
   ],
+  ext_v2_device_status: [],
+  ext_v2_fetch_catalog: ["baseUrl", "rootPubkeyB64"],
+  ext_v2_install_plugin: ["baseUrl", "rootPubkeyB64", "pluginId", "version"],
+  ext_data_accounting: ["pluginId"],
+  ext_tasks_list: [],
+  ext_tasks_submit: ["owner", "idempotencyKey", "lane"],
+  ext_tasks_cancel: ["taskId"],
+  ext_workflows_preview: ["workflowId"],
   ext_diagnostics: [],
   native_app_market_list: [],
   native_app_check_versions: [],

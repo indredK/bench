@@ -373,6 +373,15 @@ macro_rules! app_invoke_handler {
             $crate::extension_host::market::ext_market_prepare,
             $crate::extension_host::market::ext_market_cancel,
             $crate::extension_host::market::ext_market_commit,
+            // M2–M5 加密源、数据核算、持久化任务队列与工作流预演（宿主窗口专用）
+            $crate::extension_host::roadmap_commands::ext_v2_device_status,
+            $crate::extension_host::roadmap_commands::ext_v2_fetch_catalog,
+            $crate::extension_host::roadmap_commands::ext_v2_install_plugin,
+            $crate::extension_host::roadmap_commands::ext_data_accounting,
+            $crate::extension_host::roadmap_commands::ext_tasks_list,
+            $crate::extension_host::roadmap_commands::ext_tasks_submit,
+            $crate::extension_host::roadmap_commands::ext_tasks_cancel,
+            $crate::extension_host::roadmap_commands::ext_workflows_preview,
             $crate::extension_host::market::ext_diagnostics,
         ]
     };
