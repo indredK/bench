@@ -15,7 +15,6 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, Runtime};
@@ -217,8 +216,7 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
 }
 
 fn generate_default_config() -> PrivateVaultConfig {
-    let mut salt = [0u8; 16];
-    rand::rng().fill_bytes(&mut salt);
+    let salt: [u8; 16] = rand::random();
     let pin_hash_hex = hash_pin(&salt, DEFAULT_PIN);
     PrivateVaultConfig {
         schema_version: VAULT_SCHEMA_VERSION,
@@ -1379,8 +1377,7 @@ pub async fn ext_private_vault_change_pin(
             "Current PIN is incorrect.",
         ));
     }
-    let mut salt = [0u8; 16];
-    rand::rng().fill_bytes(&mut salt);
+    let salt: [u8; 16] = rand::random();
     cfg.pin_salt_b64 = BASE64.encode(salt);
     cfg.pin_hash_hex = hash_pin(&salt, trimmed_new);
     cfg.has_custom_pin = true;

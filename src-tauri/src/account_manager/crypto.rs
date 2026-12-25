@@ -3,7 +3,6 @@ use aes_gcm::aead::Aead;
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
 use super::types::{AccountManagerError, AccountManagerResult};
@@ -38,8 +37,7 @@ pub fn get_or_create_master_key() -> AccountManagerResult<[u8; 32]> {
             Ok(k)
         }
         Err(keyring::Error::NoEntry) => {
-            let mut key = [0u8; 32];
-            rand::rng().fill(&mut key);
+            let key: [u8; 32] = rand::random();
             entry
                 .set_password(&BASE64.encode(key))
                 .map_err(|e| AccountManagerError::keyring_unavailable(format!("write key: {e}")))?;
@@ -51,8 +49,7 @@ pub fn get_or_create_master_key() -> AccountManagerResult<[u8; 32]> {
 
 pub fn encrypt(key: &[u8; 32], plaintext: &str) -> AccountManagerResult<EncryptedBlob> {
     let cipher = Aes256Gcm::new(key.into());
-    let mut nonce_bytes = [0u8; 12];
-    rand::rng().fill(&mut nonce_bytes);
+    let nonce_bytes: [u8; 12] = rand::random();
     let nonce: &Nonce<U12> = (&nonce_bytes).into();
     let ct = cipher
         .encrypt(nonce, plaintext.as_bytes())

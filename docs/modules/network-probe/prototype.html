@@ -871,7 +871,12 @@
       const crumb = document.getElementById("crumb")
 
       function escapeHtml(s) {
-        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        return String(s)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;")
       }
       function now() {
         return new Date().toLocaleTimeString("zh-CN", { hour12: false })
@@ -1455,7 +1460,7 @@
             '<span class="cmd">' +
             escapeHtml(line) +
             "</span>\n1  192.168.1.1  1.2ms\n2  10.0.0.1  8.4ms\n…\n12 " +
-            host +
+            escapeHtml(host) +
             "  140ms"
         }
       }

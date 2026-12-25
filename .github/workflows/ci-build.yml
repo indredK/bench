@@ -135,9 +135,9 @@ jobs:
   # Windows 门禁已收敛为静态 cfg 卫生守卫（check-rust-cfg-hygiene.mjs），
   # 待恢复 Windows 发布包时再重新启用 windows-latest 矩阵。
   rust:
-    name: Rust (macos-latest)
+    name: Rust (macos-15)
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    runs-on: macos-latest
+    runs-on: macos-15
     # 卡死的构建/测试最多烧 75 分钟 runner，而不是默认 6 小时上限。
     timeout-minutes: 75
     defaults:
@@ -176,7 +176,7 @@ jobs:
       # D-027：测试运行器 cargo-nextest（进程级并行 + retries 治 flaky），
       # 与本地 `pnpm run test:be` 同源（src-tauri/.config/nextest.toml）。
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.152
 
@@ -235,7 +235,7 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-15
         # Intel macOS (x86_64-apple-darwin) 与 Windows release target 当前均暂停构建，
         # 仅产出 Apple Silicon (aarch64-apple-darwin) 正式包与 updater 资产。
 
