@@ -658,7 +658,7 @@ function parseTauriCommandArgs(
 ): Record<string, string[]> {
   const commands: Record<string, string[]> = {}
   const commandRegex =
-    /#\[tauri::command\](?:\s*#\[[\s\S]*?\])*\s*pub\s+(?:async\s+)?fn\s+([a-zA-Z0-9_]+)(?:\s*<[\s\S]*?>)?\s*\(([\s\S]*?)\)\s*(?:->|\{)/g
+    /#\[tauri::command\](?:\s*#\[[^\]]*\])*\s*pub\s+(?:async\s+)?fn\s+([a-zA-Z0-9_]+)(?:\s*<[\s\S]*?>)?\s*\(([\s\S]*?)\)\s*(?:->|\{)/g
 
   for (const match of rustSource.matchAll(commandRegex)) {
     const [, commandName, rawArgs] = match
