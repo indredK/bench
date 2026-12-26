@@ -1,7 +1,3 @@
-# markdown-link-check still pulls the old selector parser via cheerio-select.
-overrides:
-  'cheerio-select>css-what': '8.1.0'
-  'css-select@5>css-what': '8.1.0'
 allowBuilds:
   lefthook: false
 minimumReleaseAgeExclude:
