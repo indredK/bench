@@ -19,18 +19,24 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sysinfo::{Pid, ProcessesToUpdate, System};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime};
 
 use crate::error::{AppError, AppResult};
 
 use super::{
-    acl::EXT_WINDOW_PREFIX, assets::EXT_DIR_NAME, manifest::is_valid_extension_id,
+    acl::EXT_WINDOW_PREFIX,
+    assets::{is_safe_relative_path, EXT_DIR_NAME},
+    manifest::is_valid_extension_id,
+    url::extension_window_label,
     EXT_DATA_DIR_NAME,
 };
 
 const SERVICE_MANIFEST_FILE: &str = "service.json";
 const PIPE_DIR_NAME: &str = "extension-pipe";
 const PIPE_EVENT_NAME: &str = "bench://ext-pipe";
+const MAX_PIPE_PAYLOAD_BYTES: usize = 256 * 1024;
+
+static PIPE_IO_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -138,12 +144,19 @@ fn pipe_file_path<R: Runtime>(app: &AppHandle<R>, extension_id: &str) -> AppResu
 }
 
 fn validate_entry_path(ext_dir: &Path, entry: &str) -> AppResult<PathBuf> {
-    if entry.trim().is_empty() || entry.contains("..") || Path::new(entry).is_absolute() {
+    if !is_safe_relative_path(entry) {
         return Err(AppError::forbidden_path("invalid service entry path"));
     }
     let canonical_root = fs::canonicalize(ext_dir)
         .map_err(|e| AppError::not_found(format!("extension dir not found: {e}")))?;
     let target = canonical_root.join(entry);
+    let meta = fs::symlink_metadata(&target)
+        .map_err(|e| AppError::not_found(format!("service entry not found: {e}")))?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err(AppError::forbidden_path(
+            "service entry must be a regular file inside extension directory",
+        ));
+    }
     let canonical_target = fs::canonicalize(&target)
         .map_err(|e| AppError::not_found(format!("service entry not found: {e}")))?;
     if !canonical_target.starts_with(&canonical_root) {
@@ -228,6 +241,12 @@ pub fn ext_service_start(
 
     let app = webview.app_handle();
     let ext_dir = resolve_extension_dir(app, &extension_id)?;
+    let state = super::activation::state(&ext_dir)?;
+    if state != super::activation::State::Enabled {
+        return Err(AppError::forbidden_path(
+            "cannot start sidecar for a disabled or revoked extension",
+        ));
+    }
     let spec_path = ext_dir.join(SERVICE_MANIFEST_FILE);
     let spec_text = fs::read_to_string(&spec_path)
         .map_err(|e| AppError::not_found(format!("read {SERVICE_MANIFEST_FILE}: {e}")))?;
@@ -439,8 +458,23 @@ pub fn ext_pipe_send(
     let path = pipe_file_path(webview.app_handle(), &target_extension_id)?;
     let text = serde_json::to_string_pretty(&msg)
         .map_err(|e| AppError::internal(format!("serialize pipe message: {e}")))?;
-    fs::write(&path, text).map_err(|e| AppError::io(format!("write pipe message: {e}")))?;
-    let _ = webview.app_handle().emit(PIPE_EVENT_NAME, &msg);
+    if text.len() > MAX_PIPE_PAYLOAD_BYTES {
+        return Err(AppError::invalid_input(
+            "pipe message exceeds maximum allowed payload size",
+        ));
+    }
+    {
+        let _lock = PIPE_IO_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::persistence::atomic_write(&path, text.as_bytes())
+            .map_err(|e| AppError::io(format!("write pipe message: {e}")))?;
+    }
+    // Emit strictly to the target extension webview (never broadcast to unrelated extensions).
+    let target_label = extension_window_label(&target_extension_id);
+    let _ = webview
+        .app_handle()
+        .emit_to(EventTarget::webview(target_label), PIPE_EVENT_NAME, &msg);
     Ok(())
 }
 
@@ -449,12 +483,18 @@ pub fn ext_pipe_send(
 pub fn ext_pipe_consume(webview: tauri::Webview) -> AppResult<Option<ExtensionPipeMessage>> {
     let extension_id = caller_extension_id(webview.label())?;
     let path = pipe_file_path(webview.app_handle(), &extension_id)?;
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let text =
-        fs::read_to_string(&path).map_err(|e| AppError::io(format!("read pipe message: {e}")))?;
-    let _ = fs::remove_file(&path);
+    let text = {
+        let _lock = PIPE_IO_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let text = fs::read_to_string(&path)
+            .map_err(|e| AppError::io(format!("read pipe message: {e}")))?;
+        let _ = fs::remove_file(&path);
+        text
+    };
     let msg: ExtensionPipeMessage = serde_json::from_str(&text)
         .map_err(|e| AppError::invalid_input(format!("invalid pipe message: {e}")))?;
     Ok(Some(msg))
@@ -462,20 +502,22 @@ pub fn ext_pipe_consume(webview: tauri::Webview) -> AppResult<Option<ExtensionPi
 
 /// 按插件 ID 终止托管服务（卸载/禁用/关闭插件时调用）。
 pub fn stop_service_by_id(extension_id: &str) {
-    if let Ok(mut map) = registry().lock() {
-        if let Some(mut svc) = map.remove(extension_id) {
-            let _ = svc.child.kill();
-            let _ = svc.child.wait();
-        }
+    let mut map = registry()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(mut svc) = map.remove(extension_id) {
+        let _ = svc.child.kill();
+        let _ = svc.child.wait();
     }
 }
 
 /// 宿主退出时终止全部插件托管服务。
 pub fn stop_all_services() {
-    if let Ok(mut map) = registry().lock() {
-        for (_, mut svc) in map.drain() {
-            let _ = svc.child.kill();
-            let _ = svc.child.wait();
-        }
+    let mut map = registry()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (_, mut svc) in map.drain() {
+        let _ = svc.child.kill();
+        let _ = svc.child.wait();
     }
 }

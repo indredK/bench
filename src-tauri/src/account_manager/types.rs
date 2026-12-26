@@ -950,6 +950,19 @@ impl AccountManagerError {
         }
     }
 
+    /// 稳定错误码（供脱敏日志使用，避免向 stderr 暴露敏感账号/会话明细）。
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound { .. } => "NOT_FOUND",
+            Self::InvalidInput { .. } => "INVALID_INPUT",
+            Self::StoreFail { .. } => "STORE_FAIL",
+            Self::KeyringUnavailable { .. } => "KEYRING_UNAVAILABLE",
+            Self::CryptoFail { .. } => "CRYPTO_FAIL",
+            Self::ClipboardFail { .. } => "CLIPBOARD_FAIL",
+            Self::Unsupported { .. } => "UNSUPPORTED",
+        }
+    }
+
     /// 错误文案（不含 code）。
     ///
     /// 供**非 IPC 通道**使用：浏览器扩展本地桥只回 JSON
@@ -984,6 +997,16 @@ impl std::fmt::Display for AccountManagerError {
 impl std::error::Error for AccountManagerError {}
 
 pub type AccountManagerResult<T> = Result<T, AccountManagerError>;
+
+/// 将账号 ID 单向哈希为 8 位十六进制匿名标签，用于 stderr 排障日志而不泄露账号原文。
+pub(crate) fn redacted_account_tag(account_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(account_id.as_bytes());
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}",
+        digest[0], digest[1], digest[2], digest[3]
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -1047,5 +1070,18 @@ mod tests {
             bad_minute.validate().unwrap_err(),
             AccountManagerError::InvalidInput { .. }
         ));
+    }
+
+    #[test]
+    fn redacted_account_tag_is_short_hex_and_never_echoes_raw_id() {
+        let raw_id = "sensitive-account-user@example.com";
+        let tag = redacted_account_tag(raw_id);
+        assert_eq!(tag.len(), 8);
+        assert!(tag.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(!tag.contains("sensitive"));
+        assert_eq!(
+            AccountManagerError::crypto_fail("secret detail").code(),
+            "CRYPTO_FAIL"
+        );
     }
 }

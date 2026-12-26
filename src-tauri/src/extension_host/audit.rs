@@ -15,12 +15,15 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime};
 
 use crate::error::AppResult;
+
+static LOG_IO_LOCK: Mutex<()> = Mutex::new(());
 
 /// 审计日志文件名（`$APPDATA/ext-audit.log`）。
 pub const EXT_AUDIT_FILE: &str = "ext-audit.log";
@@ -106,7 +109,6 @@ fn record_at(
     version: Option<&str>,
     reason: Option<&str>,
 ) -> AppResult<()> {
-    rotate_if_needed(path)?;
     let record = AuditRecord {
         ts: chrono::Utc::now().to_rfc3339(),
         event: event.as_str(),
@@ -116,6 +118,15 @@ fn record_at(
     };
     let line = serde_json::to_string(&record)
         .map_err(|e| crate::error::AppError::internal(format!("serialize audit record: {e}")))?;
+    append_jsonl_line(path, &line)
+}
+
+/// 并发安全地滚动并追加一行 JSONL（审计日志与运行时诊断共用）。
+pub(super) fn append_jsonl_line(path: &Path, line: &str) -> AppResult<()> {
+    let _lock = LOG_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    rotate_if_needed_locked(path)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| crate::error::AppError::io(format!("create audit dir: {e}")))?;
@@ -133,28 +144,33 @@ fn record_at(
 /// 环形滚动：超过 [`MAX_AUDIT_BYTES`] 时仅保留最新一半（按行对齐）。
 ///
 /// 同时供诊断 JSONL（`ext-diagnostics.jsonl`）复用 —— 同样的 2MB 上限。
+#[allow(dead_code)]
 pub fn rotate_diagnostics(path: &Path) -> AppResult<()> {
-    rotate_if_needed(path)
+    let _lock = LOG_IO_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    rotate_if_needed_locked(path)
 }
 
-/// 环形滚动核心。
-fn rotate_if_needed(path: &Path) -> AppResult<()> {
+/// 环形滚动核心（按字节定位 ASCII `\n`，避免在多字节 UTF-8 字符中间切片导致 panic，
+/// 并使用原子写防中断截断）。
+fn rotate_if_needed_locked(path: &Path) -> AppResult<()> {
     let Ok(metadata) = fs::metadata(path) else {
         return Ok(()); // 文件不存在：无需滚动。
     };
     if metadata.len() <= MAX_AUDIT_BYTES {
         return Ok(());
     }
-    let content = fs::read_to_string(path)
-        .map_err(|e| crate::error::AppError::io(format!("read audit log: {e}")))?;
-    let keep_from = content.len() / 2;
-    // 行首对齐：丢弃残行。
-    let tail = &content[keep_from..];
-    let aligned = match tail.find('\n') {
+    let bytes =
+        fs::read(path).map_err(|e| crate::error::AppError::io(format!("read audit log: {e}")))?;
+    let keep_from = bytes.len() / 2;
+    // `\n` (0x0A) 永不出现在多字节 UTF-8 续字节中，因此其后一位天然位于合法字符与行边界。
+    let tail = &bytes[keep_from..];
+    let aligned: &[u8] = match tail.iter().position(|&b| b == b'\n') {
         Some(index) => &tail[index + 1..],
-        None => "",
+        None => b"",
     };
-    fs::write(path, aligned)
+    crate::persistence::atomic_write(path, aligned)
         .map_err(|e| crate::error::AppError::io(format!("rotate audit log: {e}")))?;
     Ok(())
 }
@@ -259,6 +275,29 @@ mod tests {
         for line in &recent {
             let value: serde_json::Value = serde_json::from_str(line).expect("aligned json line");
             assert_eq!(value["event"], "enable");
+        }
+        fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn rotates_multibyte_utf8_logs_without_panicking() {
+        let path = temp_path("rotate-utf8");
+        // 每个中文字符占 3 字节；构造 >2MB 的奇数长度文件，确保 len/2 落在多字节字符中间时不 panic。
+        let filler = "中".repeat(341);
+        let mut raw = String::new();
+        for index in 0..2200 {
+            raw.push_str(&format!(
+                r#"{{"event":"verify_fail","id":"ext","reason":"第{index}条:{filler}"}}"#
+            ));
+            raw.push('\n');
+        }
+        fs::write(&path, raw.as_bytes()).expect("write seed log");
+        record_at(&path, AuditEvent::Enable, "ext", None, Some("中文收尾"))
+            .expect("rotate and append without UTF-8 boundary panic");
+        let recent = read_recent_at(&path, 5).expect("read rotated UTF-8 log");
+        assert_eq!(recent.len(), 5);
+        for line in &recent {
+            serde_json::from_str::<serde_json::Value>(line).expect("valid rotated JSON line");
         }
         fs::remove_file(&path).ok();
     }

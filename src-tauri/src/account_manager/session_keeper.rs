@@ -171,7 +171,11 @@ async fn keeper_refresh_one<R: Runtime>(app: &AppHandle<R>, account_id: &str) {
             let run = silent_refresh_leader(app, account_id).await;
             let result = finish_keeper_leader_run(app, account_id, run, started);
             if let Err(error) = &result {
-                eprintln!("[account_manager] keeper run failed for {account_id}: {error}");
+                eprintln!(
+                    "[account_manager] keeper run failed (account={}, code={})",
+                    super::types::redacted_account_tag(account_id),
+                    error.code()
+                );
             }
             leader.complete(result);
         }
@@ -179,7 +183,11 @@ async fn keeper_refresh_one<R: Runtime>(app: &AppHandle<R>, account_id: &str) {
         ProbeFlight::Follower(follower) => {
             let shared = follower.wait().await;
             if let Err(error) = finish_keeper_follower_run(app, account_id, &shared, started) {
-                eprintln!("[account_manager] keeper finalize failed for {account_id}: {error}");
+                eprintln!(
+                    "[account_manager] keeper finalize failed (account={}, code={})",
+                    super::types::redacted_account_tag(account_id),
+                    error.code()
+                );
             }
         }
     }
@@ -390,7 +398,11 @@ async fn silent_refresh_leader<R: Runtime>(
         {
             Ok(fresh) => Some(session::encrypt_session(&state, &fresh)?),
             Err(error) => {
-                eprintln!("[account_manager] keeper capture failed for {account_id}: {error}");
+                eprintln!(
+                    "[account_manager] keeper capture failed (account={}, code={})",
+                    super::types::redacted_account_tag(account_id),
+                    error.code()
+                );
                 None
             }
         }

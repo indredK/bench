@@ -144,18 +144,32 @@ impl InstallJournal {
             };
             let mut restored_previous = false;
             let mut cleaned_staging = false;
+            // Fail-closed: never touch paths derived from an invalid plugin ID or paths outside
+            // `extensions_root` (protects against tampered/corrupted journal files).
+            if !super::manifest::is_valid_extension_id(&tx.plugin_id) {
+                let _ = fs::remove_file(&path);
+                continue;
+            }
             let live_dir = extensions_root.join(&tx.plugin_id);
+            let is_safe_temp_child = |candidate: &Path| -> bool {
+                candidate.parent() == Some(extensions_root)
+                    && candidate
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|name| name.starts_with('.') && name != "." && name != "..")
+                    && !candidate.is_symlink()
+            };
 
             if tx.stage < TxStage::Commit {
                 // Crashed before pointer commit: clean staging, restore backup if live dir was moved.
                 if let Some(staging) = &tx.staging_dir {
-                    if staging.exists() {
+                    if is_safe_temp_child(staging) && staging.exists() {
                         let _ = fs::remove_dir_all(staging);
                         cleaned_staging = true;
                     }
                 }
                 if let Some(backup) = &tx.backup_dir {
-                    if backup.exists() && !live_dir.exists() {
+                    if is_safe_temp_child(backup) && backup.exists() && !live_dir.exists() {
                         fs::rename(backup, &live_dir)
                             .map_err(|e| AppError::io(format!("restore backup dir: {e}")))?;
                         restored_previous = true;
@@ -164,13 +178,13 @@ impl InstallJournal {
             } else {
                 // Committed or Done: remove leftover staging and backup directories.
                 if let Some(staging) = &tx.staging_dir {
-                    if staging.exists() {
+                    if is_safe_temp_child(staging) && staging.exists() {
                         let _ = fs::remove_dir_all(staging);
                         cleaned_staging = true;
                     }
                 }
                 if let Some(backup) = &tx.backup_dir {
-                    if backup.exists() {
+                    if is_safe_temp_child(backup) && backup.exists() {
                         let _ = fs::remove_dir_all(backup);
                     }
                 }
@@ -343,9 +357,7 @@ impl GrantStore {
                 && g.capability == capability
                 && match (&g.resource_scope, requested_scope) {
                     (None, None) => true,
-                    (Some(allowed), Some(req)) => {
-                        req == allowed || req.starts_with(&format!("{allowed}/"))
-                    }
+                    (Some(allowed), Some(req)) => scope_within(allowed, req),
                     _ => false,
                 }
         })
@@ -455,14 +467,103 @@ impl PluginLifecycleSnapshot {
     }
 }
 
+/// Check whether `requested` stays strictly within `allowed` without path traversal.
+fn scope_within(allowed: &str, requested: &str) -> bool {
+    if requested.contains('\0') || requested.contains('\\') || allowed.contains('\0') {
+        return false;
+    }
+    if requested.split('/').any(|seg| seg == ".." || seg == ".") {
+        return false;
+    }
+    let norm_allowed = allowed.trim_end_matches('/');
+    if norm_allowed.is_empty() {
+        return false;
+    }
+    requested == norm_allowed
+        || requested
+            .strip_prefix(norm_allowed)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// Sanitize diagnostic log lines before preview/export (strips tokens, bearer headers, home paths).
 pub fn sanitize_diagnostic_line(line: &str) -> String {
     let mut out = line.to_owned();
-    for marker in ["ghp_", "github_pat_", "Bearer ", "token="] {
-        if let Some(idx) = out.find(marker) {
-            let prefix = &out[..idx + marker.len()];
-            out = format!("{prefix}[REDACTED]");
+    for marker in [
+        "github_pat_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "Bearer ",
+        "Authorization:",
+        "token=",
+        "api_key=",
+        "password=",
+        "secret=",
+    ] {
+        out = redact_marker_values(&out, marker);
+    }
+    out = redact_home_paths(&out);
+    out
+}
+
+fn redact_marker_values(input: &str, marker: &str) -> String {
+    let mut result = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(idx) = rest.find(marker) {
+        let after_marker = idx + marker.len();
+        result.push_str(&rest[..after_marker]);
+        let remainder = &rest[after_marker..];
+        let trimmed_ws_len = remainder
+            .bytes()
+            .take_while(|b| *b == b' ' || *b == b'\t')
+            .count();
+        result.push_str(&remainder[..trimmed_ws_len]);
+        let value_part = &remainder[trimmed_ws_len..];
+        let value_len = value_part
+            .bytes()
+            .take_while(|b| {
+                !matches!(
+                    b,
+                    b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b',' | b'}' | b']' | b'&' | b';'
+                )
+            })
+            .count();
+        result.push_str("[REDACTED]");
+        rest = &value_part[value_len..];
+    }
+    result.push_str(rest);
+    result
+}
+
+fn redact_home_paths(input: &str) -> String {
+    let mut out = input.to_owned();
+    for prefix in ["/Users/", "/home/", r"C:\Users\", "C:/Users/"] {
+        let mut rebuilt = String::with_capacity(out.len());
+        let mut rest = out.as_str();
+        while let Some(idx) = rest.find(prefix) {
+            let after_prefix = idx + prefix.len();
+            rebuilt.push_str(&rest[..after_prefix]);
+            let remainder = &rest[after_prefix..];
+            let user_len = remainder
+                .bytes()
+                .take_while(|b| {
+                    !matches!(
+                        b,
+                        b'/' | b'\\' | b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b',' | b'}'
+                    )
+                })
+                .count();
+            if user_len > 0 {
+                rebuilt.push_str("<user>");
+                rest = &remainder[user_len..];
+            } else {
+                rest = remainder;
+            }
         }
+        rebuilt.push_str(rest);
+        out = rebuilt;
     }
     out
 }
@@ -695,8 +796,14 @@ mod tests {
             granted_at_unix: 1000,
         });
         assert!(store.is_granted("src-a", "media", "fs_read", Some("/safe/dir/video.mp4")));
-        // Cannot cross directory boundary or source boundary.
+        // Cannot cross directory boundary, traverse via `..`, or cross source boundary.
         assert!(!store.is_granted("src-a", "media", "fs_read", Some("/safe/dir2/file")));
+        assert!(!store.is_granted(
+            "src-a",
+            "media",
+            "fs_read",
+            Some("/safe/dir/../secret/file")
+        ));
         assert!(!store.is_granted("src-b", "media", "fs_read", Some("/safe/dir/video.mp4")));
 
         // New permissions on update default to ungranted.
@@ -723,6 +830,46 @@ mod tests {
             sanitize_diagnostic_line("auth failed: Bearer secret123"),
             "auth failed: Bearer [REDACTED]"
         );
+        let multi = sanitize_diagnostic_line(
+            r#"{"msg":"failed at /Users/alice/app with ghp_abc123 and token=xyz999"}"#,
+        );
+        assert!(!multi.contains("alice"));
+        assert!(!multi.contains("abc123"));
+        assert!(!multi.contains("xyz999"));
+        assert!(multi.contains("/Users/<user>/app"));
+    }
+
+    #[test]
+    fn journal_recovery_refuses_paths_outside_extensions_root() {
+        let root = std::env::temp_dir().join(format!("bench-m3-tx-safe-{}", uuid::Uuid::new_v4()));
+        let records = root.join("records");
+        let exts = root.join("extensions");
+        let outside = root.join("victim");
+        fs::create_dir_all(&exts).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), "safe").unwrap();
+
+        let journal = InstallJournal::new(&records);
+        journal
+            .write(&InstallTransaction {
+                tx_id: "tx-bad".into(),
+                source_id: "src-a".into(),
+                plugin_id: "demo".into(),
+                target_version: "1.0.0".into(),
+                previous_version: None,
+                stage: TxStage::Stage,
+                staging_dir: Some(outside.clone()),
+                backup_dir: Some(outside.clone()),
+                started_at_unix: 100,
+                updated_at_unix: 101,
+            })
+            .unwrap();
+        let outcomes = journal.recover_all(&exts).unwrap();
+        assert_eq!(outcomes.len(), 1);
+        assert!(!outcomes[0].cleaned_staging);
+        assert!(!outcomes[0].restored_previous);
+        assert!(outside.join("keep.txt").is_file());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

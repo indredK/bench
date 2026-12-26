@@ -530,7 +530,7 @@ fn activate(c: &Catalog, a: &Asset) -> AppResult<()> {
         return Err(AppError::invalid_input("Unsafe runtime root"));
     }
     let stage = parent.join(format!(".stage-{}", uuid::Uuid::new_v4()));
-    extraction::extract_extension_zip(
+    let extract_res = extraction::extract_extension_zip(
         &cache(a)?,
         &stage,
         &extraction::ExtractLimits {
@@ -538,29 +538,45 @@ fn activate(c: &Catalog, a: &Asset) -> AppResult<()> {
             max_entry_bytes: 192 * 1024 * 1024,
             max_total_bytes: 512 * 1024 * 1024,
         },
-    )?;
+    );
+    if let Err(err) = extract_res {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(err);
+    }
     if !valid(a, &stage) {
+        let _ = fs::remove_dir_all(&stage);
         return Err(AppError::invalid_input("Runtime tree mismatch"));
     }
     #[cfg(unix)]
     if matches!(a.id.as_str(), "python" | "ffmpeg" | "whisper") {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(stage.join(&a.entry), fs::Permissions::from_mode(0o755))?;
+        if let Err(err) =
+            fs::set_permissions(stage.join(&a.entry), fs::Permissions::from_mode(0o755))
+        {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(err.into());
+        }
     }
     let old = parent.join(format!(".previous-{}", uuid::Uuid::new_v4()));
     if final_dir.exists() {
-        fs::rename(&final_dir, &old)?;
+        if let Err(err) = fs::rename(&final_dir, &old) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(err.into());
+        }
     }
     let result = fs::rename(&stage, &final_dir)
         .map_err(AppError::from)
         .and_then(|()| probe(c, std::slice::from_ref(&a.id)));
     if result.is_err() {
         if final_dir.exists() {
-            fs::rename(&final_dir, &stage)?
+            let _ = fs::rename(&final_dir, &stage);
         }
         if old.exists() {
-            fs::rename(old, &final_dir)?
+            let _ = fs::rename(&old, &final_dir);
         }
+        let _ = fs::remove_dir_all(&stage);
+    } else if old.exists() {
+        let _ = fs::remove_dir_all(&old);
     }
     result
 }
@@ -595,42 +611,62 @@ async fn download(app: &AppHandle, view: &tauri::Webview, tag: &str, a: &Asset) 
             ),
         ));
     }
-    let mut buf = Vec::new();
-    let mut last = std::time::Instant::now();
-    progress(view, a, "download", 0);
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| AppError::io("Runtime download interrupted"))?
-    {
-        if buf.len() + chunk.len() > a.bytes as usize {
+    if let Some(length) = response.content_length() {
+        if length != a.bytes {
             return Err(AppError::invalid_input("Runtime size limit"));
         }
-        buf.extend_from_slice(&chunk);
-        if last.elapsed() >= Duration::from_millis(100) || buf.len() == a.bytes as usize {
-            progress(view, a, "download", buf.len() as u64);
-            last = std::time::Instant::now();
-        }
-    }
-    progress(view, a, "verify", buf.len() as u64);
-    if buf.len() != a.bytes as usize
-        || Sha256::digest(&buf)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-            != a.sha
-    {
-        return Err(AppError::invalid_input("Runtime SHA-256 mismatch"));
     }
     let part = file.with_extension(uuid::Uuid::new_v4().to_string());
-    fs::write(&part, buf)?;
-    if file.exists() {
-        fs::rename(
-            &file,
-            file.with_extension(format!("bad-{}", uuid::Uuid::new_v4())),
-        )?
+    let mut part_file = fs::File::create(&part)?;
+    let mut hasher = Sha256::new();
+    let mut received: u64 = 0;
+    let mut last = std::time::Instant::now();
+    progress(view, a, "download", 0);
+    let stream_res: AppResult<()> = async {
+        use std::io::Write as _;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| AppError::io("Runtime download interrupted"))?
+        {
+            received = received.saturating_add(chunk.len() as u64);
+            if received > a.bytes {
+                return Err(AppError::invalid_input("Runtime size limit"));
+            }
+            part_file.write_all(&chunk)?;
+            hasher.update(&chunk);
+            if last.elapsed() >= Duration::from_millis(100) || received == a.bytes {
+                progress(view, a, "download", received);
+                last = std::time::Instant::now();
+            }
+        }
+        Ok(())
     }
-    fs::rename(part, file)?;
+    .await;
+    drop(part_file);
+    if let Err(err) = stream_res {
+        let _ = fs::remove_file(&part);
+        return Err(err);
+    }
+    progress(view, a, "verify", received);
+    let actual_sha: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if received != a.bytes || actual_sha != a.sha {
+        let _ = fs::remove_file(&part);
+        return Err(AppError::invalid_input("Runtime SHA-256 mismatch"));
+    }
+    if file.exists() {
+        let bad = file.with_extension(format!("bad-{}", uuid::Uuid::new_v4()));
+        fs::rename(&file, &bad)?;
+        let _ = fs::remove_file(&bad);
+    }
+    if let Err(err) = fs::rename(&part, &file) {
+        let _ = fs::remove_file(&part);
+        return Err(err.into());
+    }
     Ok(())
 }
 async fn install_asset(

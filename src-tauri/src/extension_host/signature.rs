@@ -61,7 +61,10 @@ pub fn canonical_manifest_text(raw: &str) -> AppResult<String> {
 fn sort_keys_recursively(value: Value) -> Value {
     match value {
         Value::Object(map) => {
-            let sorted: std::collections::BTreeMap<String, Value> = map.into_iter().collect();
+            let sorted: std::collections::BTreeMap<String, Value> = map
+                .into_iter()
+                .map(|(k, v)| (k, sort_keys_recursively(v)))
+                .collect();
             Value::Object(sorted.into_iter().collect())
         }
         Value::Array(items) => Value::Array(items.into_iter().map(sort_keys_recursively).collect()),
@@ -233,6 +236,13 @@ mod tests {
             canonical_manifest_text(&raw).expect("canonical"),
             CANONICAL_TEXT
         );
+    }
+
+    #[test]
+    fn canonical_text_sorts_nested_objects_and_array_items_recursively() {
+        let raw = r#"{"z":{"b":2,"a":1},"a":[{"z":9,"a":1}],"signature":"drop-me"}"#;
+        let canonical = canonical_manifest_text(raw).expect("canonical");
+        assert_eq!(canonical, r#"{"a":[{"a":1,"z":9}],"z":{"a":1,"b":2}}"#);
     }
 
     #[test]

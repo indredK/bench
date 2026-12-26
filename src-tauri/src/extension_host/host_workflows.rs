@@ -143,6 +143,8 @@ pub struct BackgroundTask {
     pub attempts: u32,
 }
 
+const MAX_TASK_QUEUE_ENTRIES: usize = 500;
+
 pub struct TaskQueue {
     path: PathBuf,
     limits: BTreeMap<TaskLane, usize>,
@@ -190,6 +192,26 @@ impl TaskQueue {
         let key = idempotency_key.into();
         if let Some(existing) = self.tasks.values().find(|t| t.idempotency_key == key) {
             return Ok((existing.clone(), false));
+        }
+        if self.tasks.len() >= MAX_TASK_QUEUE_ENTRIES {
+            let terminal_id = self
+                .tasks
+                .iter()
+                .find(|(_, t)| {
+                    matches!(
+                        t.state,
+                        TaskState::Completed | TaskState::Cancelled | TaskState::Failed
+                    )
+                })
+                .map(|(id, _)| id.clone());
+            if let Some(old_id) = terminal_id {
+                self.tasks.remove(&old_id);
+            } else {
+                return Err(AppError::new(
+                    "TASK_QUEUE_FULL",
+                    "Background task queue is full.",
+                ));
+            }
         }
         let task = BackgroundTask {
             task_id: uuid::Uuid::new_v4().to_string(),
@@ -259,6 +281,10 @@ impl TaskQueue {
         task.output_ref = Some(output_ref);
         self.persist()?;
         Ok(())
+    }
+
+    pub fn list(&self) -> Vec<BackgroundTask> {
+        self.tasks.values().cloned().collect()
     }
 
     /// Reconcile running tasks after an unexpected restart: move them to Paused so caller
@@ -404,11 +430,23 @@ pub fn validate_portable_import(raw: &[u8]) -> AppResult<PortableConfigBackup> {
     }
     cfg.preferences.retain(|k, v| {
         let lk = k.to_ascii_lowercase();
+        let lv = v.to_ascii_lowercase();
         !lk.contains("token")
             && !lk.contains("secret")
             && !lk.contains("password")
+            && !lk.contains("api_key")
+            && !lk.contains("apikey")
+            && !lk.contains("credential")
+            && !lk.contains("cookie")
+            && !lk.contains("private_key")
+            && !lk.contains("auth")
             && !v.starts_with('/')
+            && !v.starts_with("\\\\")
             && !v.contains(":\\")
+            && !lv.starts_with("file://")
+            && !lv.starts_with("bearer ")
+            && !v.starts_with("ghp_")
+            && !v.starts_with("github_pat_")
     });
     Ok(cfg)
 }
@@ -439,7 +477,12 @@ pub fn topological_order(dag: &WorkflowDag) -> AppResult<Vec<String>> {
     let mut indegree: BTreeMap<&str, usize> = BTreeMap::new();
     let mut adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for s in &dag.steps {
-        indegree.entry(s.id.as_str()).or_insert(0);
+        if indegree.insert(s.id.as_str(), 0).is_some() {
+            return Err(AppError::new(
+                "WORKFLOW_DUPLICATE_STEP",
+                format!("Workflow contains duplicate step ID `{}`.", s.id),
+            ));
+        }
     }
     for s in &dag.steps {
         for dep in &s.depends_on {
@@ -450,7 +493,9 @@ pub fn topological_order(dag: &WorkflowDag) -> AppResult<Vec<String>> {
                 ));
             }
             adj.entry(dep.as_str()).or_default().push(s.id.as_str());
-            *indegree.entry(s.id.as_str()).or_insert(0) += 1;
+            if let Some(deg) = indegree.get_mut(s.id.as_str()) {
+                *deg = deg.saturating_add(1);
+            }
         }
     }
     let mut queue: VecDeque<&str> = indegree
@@ -463,8 +508,10 @@ pub fn topological_order(dag: &WorkflowDag) -> AppResult<Vec<String>> {
         order.push(node.to_owned());
         if let Some(children) = adj.get(node) {
             for &child in children {
-                let deg = indegree.get_mut(child).unwrap();
-                *deg -= 1;
+                let deg = indegree.get_mut(child).ok_or_else(|| {
+                    AppError::internal(format!("workflow node `{child}` missing indegree entry"))
+                })?;
+                *deg = deg.saturating_sub(1);
                 if *deg == 0 {
                     queue.push_back(child);
                 }

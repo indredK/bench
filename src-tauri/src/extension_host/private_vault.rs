@@ -30,6 +30,8 @@ const DEFAULT_PIN: &str = "1111";
 const PAT_KEYRING_ACCOUNT: &str = "github-pat.v1";
 const MAX_FAILED_ATTEMPTS: u32 = 5;
 const LOCKOUT_DURATION: Duration = Duration::from_secs(30);
+const PIN_HASH_V2_PREFIX: &str = "$v2$";
+const PIN_PBKDF2_ITERATIONS: u32 = 100_000;
 
 /// 落盘配置（不含明文 PIN、不含 PAT）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,12 +67,21 @@ pub(crate) fn infer_adapter_kind(kind: RegistrySource, location: &str) -> Source
         RegistrySource::Custom => {
             let lower = location.to_ascii_lowercase();
             if lower.starts_with("file://") || lower.starts_with("local://") {
-                SourceAdapterKind::LocalDev
-            } else if lower.contains("encrypted") || lower.contains("registry-v2") {
-                SourceAdapterKind::PublicEncrypted
-            } else {
-                SourceAdapterKind::PrivateHttps
+                return SourceAdapterKind::LocalDev;
             }
+            if let Ok(parsed) = url::Url::parse(&lower) {
+                if let Some(mut segments) = parsed.path_segments() {
+                    if segments.any(|seg| {
+                        seg == "registry-v2"
+                            || seg == "registry-v2.json"
+                            || seg == "bench-registry-encrypted"
+                            || seg.ends_with("-registry-encrypted")
+                    }) {
+                        return SourceAdapterKind::PublicEncrypted;
+                    }
+                }
+            }
+            SourceAdapterKind::PrivateHttps
         }
     }
 }
@@ -190,7 +201,8 @@ fn config_path<R: Runtime>(app: &AppHandle<R>) -> AppResult<PathBuf> {
     Ok(dir.join(VAULT_CONFIG_FILE))
 }
 
-fn hash_pin(salt: &[u8], pin: &str) -> String {
+/// Legacy v1 PIN hash (preserved for build-time `BENCH_PIN_VERIFIER` and pre-existing vaults).
+fn hash_pin_v1(salt: &[u8], pin: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(salt);
     hasher.update(b":bench-ext-vault-v1:");
@@ -198,6 +210,57 @@ fn hash_pin(salt: &[u8], pin: &str) -> String {
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut key_block = [0u8; 64];
+    if key.len() > 64 {
+        let hashed = Sha256::digest(key);
+        key_block[..32].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(data);
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    let out = outer.finalize();
+    let mut res = [0u8; 32];
+    res.copy_from_slice(&out);
+    res
+}
+
+/// Cross-platform RFC 2898 PBKDF2-HMAC-SHA256 (100k iterations, 32-byte output) for local PINs.
+fn hash_pin(salt: &[u8], pin: &str) -> String {
+    let mut salt_block = Vec::with_capacity(salt.len() + 24);
+    salt_block.extend_from_slice(salt);
+    salt_block.extend_from_slice(b":bench-ext-vault-v2:");
+    salt_block.extend_from_slice(&1u32.to_be_bytes());
+    let mut u = hmac_sha256(pin.as_bytes(), &salt_block);
+    let mut acc = u;
+    for _ in 1..PIN_PBKDF2_ITERATIONS {
+        u = hmac_sha256(pin.as_bytes(), &u);
+        for (a, b) in acc.iter_mut().zip(u.iter()) {
+            *a ^= *b;
+        }
+    }
+    let mut hex = String::with_capacity(PIN_HASH_V2_PREFIX.len() + acc.len() * 2);
+    hex.push_str(PIN_HASH_V2_PREFIX);
+    for byte in acc {
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{byte:02x}");
     }
@@ -623,7 +686,11 @@ fn verify_with_default(
     let salt = BASE64
         .decode(encoded)
         .map_err(|_| AppError::internal("corrupted private vault salt"))?;
-    let candidate = hash_pin(&salt, pin);
+    let candidate = if expected.starts_with(PIN_HASH_V2_PREFIX) {
+        hash_pin(&salt, pin)
+    } else {
+        hash_pin_v1(&salt, pin)
+    };
     Ok(constant_time_eq(&candidate, expected))
 }
 
@@ -889,12 +956,13 @@ pub async fn ext_private_vault_unlock(
     app: AppHandle,
     pin: String,
 ) -> AppResult<PrivateVaultStatus> {
+    let pin = Zeroizing::new(pin);
     let _guard = SETTINGS_WRITE.lock().await;
     let now = Instant::now();
     {
         let state = runtime_state()
             .read()
-            .map_err(|_| AppError::internal("vault state lock poisoned"))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(until) = state.locked_until {
             if now < until {
                 let secs = (until - now).as_secs().max(1);
@@ -906,12 +974,12 @@ pub async fn ext_private_vault_unlock(
         }
     }
 
-    let cfg = load_or_init_config(&app)?;
+    let mut cfg = load_or_init_config(&app)?;
     let matched = verify_pin(&cfg, pin.trim())?;
     {
         let mut state = runtime_state()
             .write()
-            .map_err(|_| AppError::internal("vault state lock poisoned"))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if matched {
             state.unlocked = true;
             state.failed_attempts = 0;
@@ -928,6 +996,13 @@ pub async fn ext_private_vault_unlock(
             ));
         }
     }
+    // Transparently upgrade legacy single-round SHA-256 custom PINs to PBKDF2-HMAC-SHA256.
+    if cfg.has_custom_pin && !cfg.pin_hash_hex.starts_with(PIN_HASH_V2_PREFIX) {
+        let salt: [u8; 16] = rand::random();
+        cfg.pin_salt_b64 = BASE64.encode(salt);
+        cfg.pin_hash_hex = hash_pin(&salt, pin.trim());
+        let _ = save_config(&app, &cfg);
+    }
     build_status(&app, &cfg).await
 }
 
@@ -937,7 +1012,10 @@ pub async fn ext_private_vault_lock(app: AppHandle) -> AppResult<PrivateVaultSta
     let _writer = SETTINGS_WRITE.lock().await;
     super::sidecar::stop_all_services();
     invalidate_market(false);
-    if let Ok(mut state) = runtime_state().write() {
+    {
+        let mut state = runtime_state()
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.unlocked = false;
     }
     let cfg = load_or_init_config(&app)?;
@@ -1350,19 +1428,36 @@ pub async fn ext_private_vault_configure(
     build_status(&app, &cfg).await
 }
 
-/// 修改本地解锁 PIN（需校验当前 PIN）。
+/// 修改本地解锁 PIN（需校验当前 PIN，并受与解锁相同的暴力尝试速率限制）。
 #[tauri::command]
 pub async fn ext_private_vault_change_pin(
     app: AppHandle,
     current_pin: String,
     new_pin: String,
 ) -> AppResult<PrivateVaultStatus> {
+    let current_pin = Zeroizing::new(current_pin);
+    let new_pin = Zeroizing::new(new_pin);
     let _writer = SETTINGS_WRITE.lock().await;
     if !is_unlocked() {
         return Err(AppError::new(
             "VAULT_LOCKED",
             "Unlock the private extension vault before changing PIN.",
         ));
+    }
+    let now = Instant::now();
+    {
+        let state = runtime_state()
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(until) = state.locked_until {
+            if now < until {
+                let secs = (until - now).as_secs().max(1);
+                return Err(AppError::new(
+                    "VAULT_RATE_LIMITED",
+                    format!("Too many failed attempts. Try again in {secs}s."),
+                ));
+            }
+        }
     }
     let trimmed_new = new_pin.trim();
     if trimmed_new.len() < 4 || trimmed_new.len() > 32 {
@@ -1372,10 +1467,25 @@ pub async fn ext_private_vault_change_pin(
     }
     let mut cfg = load_or_init_config(&app)?;
     if !verify_pin(&cfg, current_pin.trim())? {
+        let mut state = runtime_state()
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.failed_attempts = state.failed_attempts.saturating_add(1);
+        if state.failed_attempts >= MAX_FAILED_ATTEMPTS {
+            state.locked_until = Some(Instant::now() + LOCKOUT_DURATION);
+            state.failed_attempts = 0;
+        }
         return Err(AppError::new(
             "VAULT_INVALID_PIN",
             "Current PIN is incorrect.",
         ));
+    }
+    {
+        let mut state = runtime_state()
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.failed_attempts = 0;
+        state.locked_until = None;
     }
     let salt: [u8; 16] = rand::random();
     cfg.pin_salt_b64 = BASE64.encode(salt);
@@ -1392,10 +1502,12 @@ mod tests {
     #[test]
     fn rotation_respects_local_override() {
         let mut cfg = generate_default_config();
-        let verifier = format!("{}:{}", BASE64.encode([1; 16]), hash_pin(&[1; 16], "4321"));
+        let salt: [u8; 16] = rand::random();
+        let verifier = format!("{}:{}", BASE64.encode(salt), hash_pin_v1(&salt, "4321"));
         assert!(verify_with_default(&cfg, "4321", Some(&verifier)).unwrap());
         assert!(!verify_with_default(&cfg, "1111", Some(&verifier)).unwrap());
         cfg.has_custom_pin = true;
+        assert!(cfg.pin_hash_hex.starts_with(PIN_HASH_V2_PREFIX));
         assert!(verify_with_default(&cfg, "1111", Some(&verifier)).unwrap());
         assert!(!verify_with_default(&cfg, "4321", Some(&verifier)).unwrap());
     }
