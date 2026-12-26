@@ -150,22 +150,44 @@ pub struct RevokedEntry {
 }
 
 impl RevokedEntry {
-    /// 版本是否命中吊销范围。**未知表达式视为命中**（fail-closed：宁可错杀）。
+    /// 版本是否命中吊销范围。**未知或畸形表达式视为命中**（fail-closed：宁可错杀）。
     pub fn matches(&self, version: &str) -> bool {
         let pattern = self.versions.trim();
         if pattern == "*" || pattern.is_empty() {
             return true;
         }
         if let Some(bound) = pattern.strip_prefix("<=") {
-            return super::manifest::semver_at_least(bound.trim(), version);
+            let bound = bound.trim();
+            if !super::manifest::is_valid_semver(bound) {
+                return true;
+            }
+            return super::manifest::semver_at_least(bound, version);
         }
         if let Some(bound) = pattern.strip_prefix('<') {
+            let bound = bound.trim();
+            if !super::manifest::is_valid_semver(bound) {
+                return true;
+            }
             return !super::manifest::semver_at_least(version, bound) && version != bound;
         }
         if let Some(bound) = pattern.strip_prefix(">=") {
+            let bound = bound.trim();
+            if !super::manifest::is_valid_semver(bound) {
+                return true;
+            }
             return super::manifest::semver_at_least(version, bound);
         }
-        // 精确版本。未知格式（如范围组合）→ fail-closed 视为命中。
+        if let Some(bound) = pattern.strip_prefix('>') {
+            let bound = bound.trim();
+            if !super::manifest::is_valid_semver(bound) {
+                return true;
+            }
+            return super::manifest::semver_at_least(version, bound) && version != bound;
+        }
+        // 精确版本；未知格式（如范围组合 `>=1.0.0 <2.0.0` / `^1.2.0` / `1.2.x`）→ fail-closed 视为命中。
+        if !super::manifest::is_valid_semver(pattern) {
+            return true;
+        }
         version == pattern
     }
 }
@@ -216,6 +238,18 @@ pub fn validate_registry_doc(doc: &RegistryDoc) -> AppResult<()> {
                 return Err(AppError::invalid_input(format!(
                     "registry entry `{}` version `{}` has invalid sha256",
                     entry.id, version.version
+                )));
+            }
+            let engine = version.engines.bench.trim();
+            if engine != "*"
+                && !engine.is_empty()
+                && !engine
+                    .strip_prefix(">=")
+                    .is_some_and(super::manifest::is_valid_semver)
+            {
+                return Err(AppError::invalid_input(format!(
+                    "registry entry `{}` version `{}` has invalid engines.bench `{}`",
+                    entry.id, version.version, version.engines.bench
                 )));
             }
             validate_download_url(&version.download_url).map_err(|error| {
@@ -436,6 +470,25 @@ mod tests {
         };
         assert!(exact.matches("1.2.0"));
         assert!(!exact.matches("1.2.1"));
+
+        let above = RevokedEntry {
+            versions: "> 1.2.0".into(),
+            ..exact.clone()
+        };
+        assert!(!above.matches("1.2.0"));
+        assert!(above.matches("1.2.1"));
+
+        // Unknown / compound / malformed expressions MUST fail-closed (return true).
+        for unknown in [">=1.0.0 <2.0.0", "^1.2.0", "1.2.x", "<bad", "<=1.2"] {
+            let entry = RevokedEntry {
+                versions: unknown.into(),
+                ..exact.clone()
+            };
+            assert!(
+                entry.matches("1.5.0"),
+                "unknown revocation pattern `{unknown}` must fail-closed"
+            );
+        }
     }
 
     #[test]

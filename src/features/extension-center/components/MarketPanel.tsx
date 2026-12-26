@@ -9,10 +9,11 @@ import { discoveryFields, platformNames } from "../lib/discovery"
 import { useRef, useState, useLayoutEffect, type ReactNode } from "react"
 import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual"
 import { useTranslation } from "react-i18next"
-import { ArrowRight, Loader2, Puzzle, Star } from "lucide-react"
+import { ArrowRight, Puzzle, Star } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import type {
   ExtensionSummary,
   MarketExtensionSummary,
@@ -76,18 +77,31 @@ export function MarketPanel({
 
   if (loading && listing === null && !error) {
     return (
-      <div className="text-muted-foreground flex items-center gap-2 py-12 text-sm">
-        <Loader2 size={16} className="animate-spin" />
-        {t("extensionCenter.loading")}
+      <div className="rounded-lg border" aria-busy="true" aria-label={t("extensionCenter.loading")}>
+        <div className="bg-muted/60 h-9 border-b px-4 py-2" />
+        {[0, 1, 2, 3].map((index) => (
+          <div key={index} className="flex items-center gap-4 border-t px-4 py-3">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="bg-muted h-4 w-40 animate-pulse rounded" />
+              <div className="bg-muted/70 h-3 w-64 animate-pulse rounded" />
+            </div>
+            <div className="bg-muted h-4 w-16 animate-pulse rounded" />
+            <div className="bg-muted h-5 w-20 animate-pulse rounded" />
+            <div className="bg-muted h-7 w-28 animate-pulse rounded" />
+          </div>
+        ))}
       </div>
     )
   }
 
   if (error && listing === null) {
     return (
-      <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+      <div
+        role="alert"
+        className="border-destructive/40 bg-destructive/10 text-destructive rounded-lg border p-4 text-sm"
+      >
         <p>{t("extensionCenter.market.loadFailed")}</p>
-        <p className="mt-1 font-mono text-xs break-all opacity-80">
+        <p className="mt-1 font-mono text-xs break-all opacity-90">
           [{error.code}] {translateError(t, error)}
         </p>
         <Button variant="outline" size="sm" className="mt-2" onClick={onRefresh}>
@@ -227,7 +241,10 @@ function MarketRows({
       }}
     >
       <div
-        className={`bg-muted text-muted-foreground sticky top-0 z-10 grid ${GRID} items-center gap-3 px-4 py-2 text-xs font-medium`}
+        className={cn(
+          "bg-muted text-muted-foreground sticky top-0 z-10 grid items-center gap-3 px-4 py-2 text-xs font-medium",
+          GRID,
+        )}
       >
         <span>{t("extensionCenter.name")}</span>
         <span>{t("extensionCenter.market.latest")}</span>
@@ -301,7 +318,7 @@ function MarketRow({
   const detail = [entry.id, entry.publisherName].filter(Boolean).join(" · ")
 
   return (
-    <div className={`grid ${GRID} items-center gap-3 border-t px-4 py-2.5`}>
+    <div className={cn("grid items-center gap-3 border-t px-4 py-2.5", GRID)}>
       <div className="min-w-0">
         <div className="flex items-center gap-1">
           <Button
@@ -324,7 +341,9 @@ function MarketRow({
               setExpanded(!expanded)
             }}
           >
-            <span className="truncate">{name}</span>
+            <span className="truncate" title={name}>
+              {name}
+            </span>
             {unread && <Badge variant="secondary">{t("extensionCenter.market.newPlugin")}</Badge>}
           </button>
         </div>
@@ -348,7 +367,7 @@ function MarketRow({
           </div>
         )}
         {revoked ? (
-          <p className="truncate text-xs text-red-700" title={revoked.reason}>
+          <p className="text-destructive truncate text-xs" title={revoked.reason}>
             {t("extensionCenter.market.revokedNote").replace("{reason}", revoked.reason)}
           </p>
         ) : null}

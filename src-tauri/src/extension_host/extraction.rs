@@ -111,7 +111,13 @@ pub(super) fn extract_with_capacity(
     limits: &ExtractLimits,
     capacity: impl FnOnce(&Path) -> AppResult<u64>,
 ) -> AppResult<()> {
-    // 目标目录：不存在 → 创建；存在 → 必须为空。
+    // 目标目录不得是符号链接；不存在 → 创建；存在 → 必须为空。
+    if target_dir.is_symlink() {
+        return Err(AppError::forbidden_path(format!(
+            "extract target {} must not be a symlink",
+            target_dir.display()
+        )));
+    }
     if target_dir.exists() {
         let empty = fs::read_dir(target_dir)
             .map_err(|e| AppError::io(format!("read target dir: {e}")))?
@@ -159,8 +165,14 @@ pub(super) fn extract_with_capacity(
                 .ok_or_else(|| AppError::forbidden_path("ZIP size overflow"))
         })?,
     };
+    if needed > limits.max_total_bytes {
+        return Err(AppError::forbidden_path(
+            "plugin archive exceeds total size limit (declared total too large)",
+        ));
+    }
     super::capacity::require(available, needed)?;
     let mut total_bytes: u64 = 0;
+    let mut seen_files: std::collections::HashSet<String> = std::collections::HashSet::new();
     for index in 0..archive.len() {
         let entry = archive
             .by_index(index)
@@ -204,9 +216,25 @@ pub(super) fn extract_with_capacity(
             continue;
         }
 
+        // Reject duplicate or case-colliding file entries (prevents parser-differential smuggling
+        // on case-insensitive filesystems such as APFS / NTFS).
+        if !seen_files.insert(relative.to_ascii_lowercase()) {
+            return Err(AppError::forbidden_path(format!(
+                "plugin archive contains duplicate or case-colliding entry `{name}`"
+            )));
+        }
+
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| AppError::io(format!("create entry parent: {e}")))?;
+            let canonical_parent = parent
+                .canonicalize()
+                .map_err(|e| AppError::io(format!("canonicalize entry parent: {e}")))?;
+            if !canonical_parent.starts_with(&canonical_root) {
+                return Err(AppError::forbidden_path(format!(
+                    "zip entry `{name}` parent escapes the extraction target"
+                )));
+            }
         }
 
         // --- zip bomb：header 声明值预检 + 实际写入计量双保险 ---
@@ -223,7 +251,7 @@ pub(super) fn extract_with_capacity(
         }
         let mut out_file = fs::File::create(&out_path)
             .map_err(|e| AppError::io(format!("create entry file: {e}")))?;
-        let mut chunk_buffer = entry.take(limits.max_entry_bytes + 1);
+        let mut chunk_buffer = entry.take(limits.max_entry_bytes.saturating_add(1));
         let mut written: u64 = 0;
         loop {
             let mut chunk = [0u8; 64 * 1024];
@@ -236,13 +264,13 @@ pub(super) fn extract_with_capacity(
             out_file
                 .write_all(&chunk[..read])
                 .map_err(|e| AppError::io(format!("write entry file: {e}")))?;
-            written += read as u64;
+            written = written.saturating_add(read as u64);
             if written > limits.max_entry_bytes {
                 return Err(AppError::forbidden_path(format!(
                     "plugin archive entry `{name}` exceeds per-file limit"
                 )));
             }
-            total_bytes += read as u64;
+            total_bytes = total_bytes.saturating_add(read as u64);
             if total_bytes > limits.max_total_bytes {
                 return Err(AppError::forbidden_path(
                     "plugin archive exceeds total size limit (possible zip bomb)",
@@ -547,6 +575,26 @@ mod tests {
         assert_eq!(err.code, "FORBIDDEN_PATH");
         assert!(err.message.contains("total size"));
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn rejects_case_colliding_entries() {
+        for pair in [
+            ("manifest.json", "Manifest.json"),
+            ("assets/app.js", "ASSETS/app.js"),
+        ] {
+            let root = temp_root("dup");
+            let zip_path = write_zip("dup-zip", |w| {
+                add_entry(w, pair.0, b"{}", None);
+                add_entry(w, pair.1, b"{}", None);
+            });
+            let target = root.join("target");
+            let err =
+                extract_extension_zip(&zip_path, &target, &ExtractLimits::default()).unwrap_err();
+            assert_eq!(err.code, "FORBIDDEN_PATH");
+            assert!(err.message.contains("duplicate"));
+            fs::remove_dir_all(&root).ok();
+        }
     }
 
     #[test]

@@ -23,6 +23,9 @@ import path from "node:path"
 export const IS_WINDOWS = process.platform === "win32"
 
 const CMD_SCRIPT = /\.(cmd|bat)$/i
+// Control chars and cmd.exe metacharacters that can break argument boundaries
+// or inject commands when passed through `cmd.exe /d /s /c`.
+const CMD_UNSAFE_CHARS = /[\r\n\0&|<>^%!"]/
 
 /**
  * 该目标是否需要 cmd.exe 包装。
@@ -32,9 +35,21 @@ export function needsCmdShell(cmd) {
   return IS_WINDOWS && CMD_SCRIPT.test(cmd)
 }
 
-/** 参数含空格时加引号（cmd.exe 拼接命令串的必需处理）。 */
-function quoteIfNeeded(arg) {
-  return typeof arg === "string" && /\s/.test(arg) ? `"${arg}"` : arg
+/**
+ * 校验并按需引号包裹单个 cmd.exe 参数：拒绝控制字符、双引号与 shell 元字符，
+ * 避免拼接命令串时发生参数逃逸或命令注入。
+ */
+export function formatCmdShellArg(arg) {
+  const value = String(arg)
+  if (CMD_UNSAFE_CHARS.test(value)) {
+    throw new RangeError(`Unsafe character in cmd.exe argument: ${JSON.stringify(value)}`)
+  }
+  return /\s/.test(value) ? `"${value}"` : value
+}
+
+/** 构造 `cmd.exe /d /s /c` 参数数组（同时对目标命令与所有参数做安全校验与引号处理）。 */
+export function buildCmdShellArgs(cmd, args = []) {
+  return ["/d", "/s", "/c", [formatCmdShellArg(cmd), ...args.map(formatCmdShellArg)].join(" ")]
 }
 
 /**
@@ -45,7 +60,7 @@ export function toSpawnArgs(cmd, args = []) {
   if (!needsCmdShell(cmd)) return { file: cmd, args }
   return {
     file: "cmd.exe",
-    args: ["/d", "/s", "/c", [cmd, ...args.map(quoteIfNeeded)].join(" ")],
+    args: buildCmdShellArgs(cmd, args),
   }
 }
 

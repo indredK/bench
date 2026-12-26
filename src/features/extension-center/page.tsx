@@ -47,10 +47,6 @@ import {
   PrivateVaultLockScreen,
   PrivateVaultSettingsDialog,
 } from "@/features/extension-center/components/PrivateVaultGate"
-import {
-  closeEmbeddedExtension,
-  hideAllEmbeddedExtensions,
-} from "@/lib/tauri/commands/extension-center"
 import type { ExtensionSummary } from "@/lib/tauri/types/extension-center"
 
 import { RuntimeManager } from "./components/RuntimeManager"
@@ -61,8 +57,22 @@ export default function ExtensionCenterPage() {
   const { t } = useTranslation()
   const locale = useResolvedLocale()
   const vault = usePrivateVaultController()
-  const { items, loading, error, busyIds, refresh, open, toggleEnabled, uninstall } =
-    useExtensionCenterController()
+  const {
+    items,
+    loading,
+    error,
+    busyIds,
+    storageById,
+    storageErrorById,
+    storageLoadingIds,
+    refresh,
+    open,
+    toggleEnabled,
+    uninstall,
+    loadStorageAccounting,
+    hideAllEmbedded,
+    closeEmbedded,
+  } = useExtensionCenterController()
   const {
     marketListing,
     marketLoading,
@@ -98,21 +108,21 @@ export default function ExtensionCenterPage() {
       setRequest(null)
       setOpenEmbeddedIds([])
       setActiveEmbeddedId(null)
-      void hideAllEmbeddedExtensions()
+      hideAllEmbedded()
     }
-  }, [unlocked])
+  }, [unlocked, hideAllEmbedded])
 
   useEffect(() => {
     if (!activeEmbeddedId) {
-      void hideAllEmbeddedExtensions()
+      hideAllEmbedded()
     }
-  }, [activeEmbeddedId])
+  }, [activeEmbeddedId, hideAllEmbedded])
 
   useEffect(() => {
     return () => {
-      void hideAllEmbeddedExtensions()
+      hideAllEmbedded()
     }
-  }, [])
+  }, [hideAllEmbedded])
 
   const openEmbeddedTabs = useMemo(
     () =>
@@ -127,14 +137,19 @@ export default function ExtensionCenterPage() {
     setActiveEmbeddedId(id)
   }, [])
 
-  const handleCloseEmbeddedTab = useCallback((id: string) => {
-    void closeEmbeddedExtension(id)
-    setOpenEmbeddedIds((prev) => {
-      const next = prev.filter((item) => item !== id)
-      setActiveEmbeddedId((current) => (current === id ? (next[next.length - 1] ?? null) : current))
-      return next
-    })
-  }, [])
+  const handleCloseEmbeddedTab = useCallback(
+    (id: string) => {
+      closeEmbedded(id)
+      setOpenEmbeddedIds((prev) => {
+        const next = prev.filter((item) => item !== id)
+        setActiveEmbeddedId((current) =>
+          current === id ? (next[next.length - 1] ?? null) : current,
+        )
+        return next
+      })
+    },
+    [closeEmbedded],
+  )
 
   const handlePopOutEmbedded = useCallback(
     (id: string) => {
@@ -244,6 +259,9 @@ export default function ExtensionCenterPage() {
     })),
   ]
   const sourceUrl = sources.find((s) => s.key === activeSource)?.url
+  const activeSourceSummary =
+    status?.sources?.find((entry) => entry.enabled) ??
+    (sourceUrl ? status?.sources?.find((entry) => entry.location === sourceUrl) : undefined)
   const sourceBusy =
     vault.busy ||
     vault.loading ||
@@ -431,10 +449,20 @@ export default function ExtensionCenterPage() {
           {t("extensionCenter.market.lastChecked", {
             time: new Date(checkedAt).toLocaleString(locale),
           })}
+          {activeSourceSummary && (
+            <span> · {t(`extensionCenter.vault.adapter.${activeSourceSummary.adapterKind}`)}</span>
+          )}
           {marketListing?.refreshRecordFailed && !marketError && (
             <span className="text-destructive">
               {" "}
               · {t("extensionCenter.market.refreshRecordFailed")}
+            </span>
+          )}
+          {activeSourceSummary?.lastError && !marketError && (
+            <span className="text-destructive">
+              {" "}
+              ·{" "}
+              {t("extensionCenter.vault.sourceLastError", { error: activeSourceSummary.lastError })}
             </span>
           )}
           {readOnly && (
@@ -451,7 +479,6 @@ export default function ExtensionCenterPage() {
       <PageBody>
         {busyIds.some((id) => id.includes("@")) && (
           <FloatingNotice dismissible={false}>
-            {" "}
             <p role="status" className="text-muted-foreground mb-2 flex items-center gap-2 text-xs">
               <Loader2 size={14} className="animate-spin" />
               {t("extensionCenter.market.preparing")} · {busyIds.find((id) => id.includes("@"))}
@@ -460,6 +487,7 @@ export default function ExtensionCenterPage() {
         )}
         {tab !== "diagnostics" &&
         tab !== "runtime" &&
+        tab !== "encrypted" &&
         (filter.active || collectionView !== "all") &&
         total > 0 &&
         !count &&
@@ -484,6 +512,10 @@ export default function ExtensionCenterPage() {
                 busyIds={busyIds}
                 updates={updates}
                 repairs={repairs}
+                storageById={storageById}
+                storageErrorById={storageErrorById}
+                storageLoadingIds={storageLoadingIds}
+                onLoadStorage={(id) => void loadStorageAccounting(id)}
                 onBrowse={() => setTab("market")}
                 updating={(id, version) => busyIds.includes(`${id}@${version}`)}
                 onRefresh={() => void refresh()}
@@ -535,7 +567,12 @@ export default function ExtensionCenterPage() {
                 proceed={prepareInstall}
               />
             )}
-            {tab === "encrypted" && <EncryptedAndTasksPanel onInstalled={() => void refresh()} />}
+            {tab === "encrypted" && (
+              <EncryptedAndTasksPanel
+                installedVersions={installedVersions}
+                onInstalled={() => void refresh()}
+              />
+            )}
             {tab === "diagnostics" && <DiagnosticsPanel />}
           </>
         )}
@@ -589,6 +626,7 @@ export default function ExtensionCenterPage() {
               )
             : ""
         }
+        consequence={t("extensionCenter.uninstallConfirmConsequence")}
         confirmLabel={t("extensionCenter.uninstall")}
         cancelLabel={t("extensionCenter.cancel")}
         loading={uninstallTarget !== null && busyIds.includes(uninstallTarget.id)}

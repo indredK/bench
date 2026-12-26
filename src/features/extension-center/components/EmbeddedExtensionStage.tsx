@@ -8,7 +8,7 @@ import {
   openEmbeddedExtension,
   setEmbeddedExtensionBounds,
 } from "@/lib/tauri/commands/extension-center"
-import { getErrorMessage } from "@/lib/tauri/errors"
+import { getErrorMessage, translateError } from "@/lib/tauri/errors"
 import { cn } from "@/lib/utils"
 import type { EmbeddedBounds, ExtensionSummary } from "@/lib/tauri/types/extension-center"
 import { selectMetadata, useResolvedLocale } from "@/features/extension-center/lib/metadata"
@@ -45,7 +45,11 @@ export function EmbeddedExtensionStage({
   const { t, i18n } = useTranslation()
   const locale = useResolvedLocale()
   const [attempt, setAttempt] = useState(0)
-  const [failure, setFailure] = useState<{ id: string; integrity: boolean } | null>(null)
+  const [failure, setFailure] = useState<{
+    id: string
+    integrity: boolean
+    detail: string | null
+  } | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -67,7 +71,9 @@ export function EmbeddedExtensionStage({
       blocked = hasOverlay
       cancelAnimationFrame(rafId)
       if (blocked) {
-        void hideAllEmbeddedExtensions()
+        void Promise.resolve(hideAllEmbeddedExtensions()).catch(() => {
+          // Best-effort hide while host modal is visible.
+        })
         return
       }
       rafId = requestAnimationFrame(() => {
@@ -79,10 +85,12 @@ export function EmbeddedExtensionStage({
           },
           (error: unknown) => {
             if (generation !== current) return
-            const message = getErrorMessage(error)
+            const rawMessage = getErrorMessage(error)
+            const localized = translateError(t, error)
             setFailure({
               id: activeId,
-              integrity: /integrity|bundle file|unlisted|undeclared/i.test(message),
+              integrity: /integrity|bundle file|unlisted|undeclared/i.test(rawMessage),
+              detail: localized || rawMessage || null,
             })
           },
         )
@@ -95,14 +103,18 @@ export function EmbeddedExtensionStage({
     const observer = new ResizeObserver(() => {
       if (blocked || !stageRef.current) return
       const bounds = measureBounds(stageRef.current)
-      void setEmbeddedExtensionBounds(activeId, bounds)
+      void Promise.resolve(setEmbeddedExtensionBounds(activeId, bounds)).catch(() => {
+        // Ignore transient bounds sync errors when child webview closes.
+      })
     })
     observer.observe(el)
 
     const handleResize = () => {
       if (blocked || !stageRef.current) return
       const bounds = measureBounds(stageRef.current)
-      void setEmbeddedExtensionBounds(activeId, bounds)
+      void Promise.resolve(setEmbeddedExtensionBounds(activeId, bounds)).catch(() => {
+        // Ignore transient bounds sync errors when child webview closes.
+      })
     }
     window.addEventListener("resize", handleResize)
 
@@ -113,7 +125,7 @@ export function EmbeddedExtensionStage({
       observer.disconnect()
       window.removeEventListener("resize", handleResize)
     }
-  }, [activeId, i18n.language, attempt, onOpened])
+  }, [activeId, i18n.language, attempt, onOpened, t])
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -149,6 +161,7 @@ export function EmbeddedExtensionStage({
               >
                 <button
                   type="button"
+                  title={label}
                   onClick={() => onSelectTab(item.id)}
                   className="max-w-36 truncate"
                 >
@@ -157,6 +170,7 @@ export function EmbeddedExtensionStage({
                 <button
                   type="button"
                   aria-label={t("extensionCenter.embedded.closeTab")}
+                  title={t("extensionCenter.embedded.closeTab")}
                   onClick={() => onCloseTab(item.id)}
                   className="text-muted-foreground hover:text-foreground rounded p-0.5"
                 >
@@ -184,13 +198,25 @@ export function EmbeddedExtensionStage({
         className="bg-background text-muted-foreground flex flex-1 items-center justify-center text-xs"
       >
         {failure?.id === activeId ? (
-          <div role="alert" className="flex flex-col items-center gap-3 px-4 text-center">
-            {failure.integrity
-              ? t("extensionCenter.embedded.integrityFailed")
-              : t("extensionCenter.embedded.openFailed")}
-            <Button size="sm" variant="outline" onClick={() => setAttempt((value) => value + 1)}>
-              {t("extensionCenter.embedded.retry")}
-            </Button>
+          <div role="alert" className="flex max-w-md flex-col items-center gap-3 px-4 text-center">
+            <p className="text-foreground text-sm">
+              {failure.integrity
+                ? t("extensionCenter.embedded.integrityFailed")
+                : t("extensionCenter.embedded.openFailed")}
+            </p>
+            {failure.detail && (
+              <p className="text-muted-foreground font-mono text-[11px] break-all">
+                {t("extensionCenter.embedded.errorDetail", { message: failure.detail })}
+              </p>
+            )}
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => setAttempt((value) => value + 1)}>
+                {t("extensionCenter.embedded.retry")}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={onBack}>
+                {t("extensionCenter.embedded.backToCenter")}
+              </Button>
+            </div>
           </div>
         ) : (
           t("extensionCenter.embedded.stageHint")

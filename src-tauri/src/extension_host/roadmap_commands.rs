@@ -2,7 +2,7 @@
 //! and M5 unified task queue & workflow DAG previews to the Bench frontend.
 //! None of these commands are added to `EXTENSION_ALLOWED_COMMANDS`.
 
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::Utc;
@@ -14,9 +14,10 @@ use crate::app_manager::types::OperationResult;
 use crate::error::{AppError, AppResult};
 
 use super::{
+    audit::{self, AuditEvent},
     encrypted_v2::{
-        decrypt_blob_for_device, verify_outer_registry, DeviceKeypair, InnerCatalogV2,
-        RevisionWatermarkStore,
+        decrypt_blob_for_device, is_valid_resource_id, verify_outer_registry, DeviceKeypair,
+        InnerCatalogV2, InnerRevocationV2, RevisionWatermarkStore,
     },
     extraction::{self, ExtractLimits},
     host_workflows::{
@@ -27,12 +28,14 @@ use super::{
         acquire_plugin_tx_lock, compute_data_accounting, InstallJournal, InstallTransaction,
         PluginDataAccounting, TxStage,
     },
-    manifest::{self, MANIFEST_FILE},
-    private_vault, records, EXT_DATA_DIR_NAME, EXT_DIR_NAME,
+    manifest::{self, ExtensionDistribution, MANIFEST_FILE},
+    market, private_vault, records, registry, EXT_DATA_DIR_NAME, EXT_DIR_NAME,
 };
 
 const V2_FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+const V2_PACKAGE_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_V2_BLOB_BYTES: usize = 64 * 1024 * 1024;
+static TASK_QUEUE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,15 +96,43 @@ fn load_or_create_device<R: Runtime>(app: &AppHandle<R>) -> AppResult<DeviceKeyp
 }
 
 fn validate_https_base(raw: &str) -> AppResult<String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    let parsed = url::Url::parse(trimmed)
-        .map_err(|_| AppError::invalid_input("Encrypted source URL must be a valid HTTPS URL."))?;
-    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(AppError::invalid_input(
-            "Encrypted source URL must use HTTPS without embedded credentials.",
+    let base = registry::normalize_base(raw).ok_or_else(|| {
+        AppError::invalid_input(
+            "Encrypted source URL must use HTTPS without embedded credentials, query, or fragment.",
+        )
+    })?;
+    registry::validate_download_url(&base)?;
+    Ok(base)
+}
+
+fn validate_blob_url(base: &str, resource_id: &str) -> AppResult<String> {
+    if !is_valid_resource_id(resource_id) {
+        return Err(AppError::forbidden_path(
+            "Encrypted blob resourceId contains invalid path characters.",
         ));
     }
-    Ok(trimmed.to_owned())
+    let url = format!("{base}/blobs/{resource_id}");
+    registry::validate_download_url(&url)?;
+    Ok(url)
+}
+
+fn v2_revocation_hit<'a>(
+    revoked: &'a [InnerRevocationV2],
+    plugin_id: &str,
+    version: &str,
+) -> Option<&'a str> {
+    revoked.iter().find_map(|entry| {
+        if entry.id != plugin_id {
+            return None;
+        }
+        let matcher = registry::RevokedEntry {
+            id: entry.id.clone(),
+            versions: entry.version.clone(),
+            reason: entry.reason.clone(),
+            at: None,
+        };
+        matcher.matches(version).then_some(entry.reason.as_str())
+    })
 }
 
 fn decode_root_pubkey(b64: &str) -> AppResult<[u8; 32]> {
@@ -114,34 +145,8 @@ fn decode_root_pubkey(b64: &str) -> AppResult<[u8; 32]> {
         .map_err(|_| AppError::invalid_input("Ed25519 root public key must be 32 bytes."))
 }
 
-async fn anonymous_get_bytes(url: &str, max_bytes: usize) -> AppResult<Vec<u8>> {
-    let client = reqwest::Client::builder()
-        .timeout(V2_FETCH_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .map_err(|e| AppError::internal(format!("HTTP client init failed: {e}")))?;
-    // Strictly anonymous request: ZERO Authorization / PAT headers.
-    let resp =
-        client.get(url).send().await.map_err(|e| {
-            AppError::new("V2_NETWORK_ERROR", format!("Anonymous fetch failed: {e}"))
-        })?;
-    if !resp.status().is_success() {
-        return Err(AppError::new(
-            "V2_HTTP_ERROR",
-            format!("Encrypted source returned HTTP {}", resp.status().as_u16()),
-        ));
-    }
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| AppError::new("V2_NETWORK_ERROR", format!("Read response failed: {e}")))?;
-    if bytes.len() > max_bytes {
-        return Err(AppError::new(
-            "V2_BLOB_TOO_LARGE",
-            "Encrypted resource exceeded maximum allowed size.",
-        ));
-    }
-    Ok(bytes.to_vec())
+async fn anonymous_get_bytes(url: &str, timeout: Duration, max_bytes: usize) -> AppResult<Vec<u8>> {
+    market::fetch_anonymous_bytes(url, timeout, max_bytes).await
 }
 
 fn task_queue_path<R: Runtime>(app: &AppHandle<R>) -> AppResult<PathBuf> {
@@ -199,14 +204,15 @@ pub async fn ext_v2_fetch_catalog(
 
     let outer_bytes = anonymous_get_bytes(
         &format!("{base}/registry-v2.json"),
+        V2_FETCH_TIMEOUT,
         super::encrypted_v2::MAX_OUTER_REGISTRY_BYTES,
     )
     .await?;
-    let records_root = app
+    let app_data = app
         .path()
         .app_data_dir()
-        .map_err(|e| AppError::internal(format!("resolve app data dir: {e}")))?
-        .join("extension-records");
+        .map_err(|e| AppError::internal(format!("resolve app data dir: {e}")))?;
+    let records_root = app_data.join("extension-records");
     let wm_store = RevisionWatermarkStore::new(&records_root);
     let preliminary: serde_json::Value = serde_json::from_slice(&outer_bytes)
         .map_err(|_| AppError::new("V2_SCHEMA_INVALID", "Invalid outer registry JSON."))?;
@@ -217,8 +223,14 @@ pub async fn ext_v2_fetch_catalog(
     let highest = wm_store.highest_for(src_id)?;
 
     let (outer, _active_pk) = verify_outer_registry(&outer_bytes, &root_pk, highest, Utc::now())?;
-    let blob_url = format!("{base}/blobs/{}", outer.catalog_blob.resource_id);
-    let catalog_ct = anonymous_get_bytes(&blob_url, MAX_V2_BLOB_BYTES).await?;
+    if outer.source_id != src_id {
+        return Err(AppError::new(
+            "V2_SCHEMA_INVALID",
+            "Outer registry sourceId mismatch.",
+        ));
+    }
+    let blob_url = validate_blob_url(&base, &outer.catalog_blob.resource_id)?;
+    let catalog_ct = anonymous_get_bytes(&blob_url, V2_FETCH_TIMEOUT, MAX_V2_BLOB_BYTES).await?;
     let inner_plain = decrypt_blob_for_device(
         &catalog_ct,
         &outer.catalog_blob,
@@ -240,6 +252,40 @@ pub async fn ext_v2_fetch_catalog(
         ));
     }
     wm_store.advance(&outer.source_id, outer.revision)?;
+
+    // Enforce encrypted-v2 revocations on installed plugins bound to this v2 source.
+    if !inner.revoked.is_empty() {
+        let location_hash = records::digest(&base);
+        if let Ok(installed) = super::commands::ext_list_installed(app.clone()) {
+            let _activation = super::activation::guard()?;
+            for summary in &installed {
+                let bound = records::Receipt::read(&app, &summary.id)?.is_some_and(|r| {
+                    r.channel == "encrypted-v2"
+                        && r.source_id == outer.source_id
+                        && r.location_hash == location_hash
+                });
+                if !bound {
+                    continue;
+                }
+                if let Some(reason) =
+                    v2_revocation_hit(&inner.revoked, &summary.id, &summary.version)
+                {
+                    let dir = app_data.join(EXT_DIR_NAME).join(&summary.id);
+                    let disabled = super::activation::revoke(&dir);
+                    let stopped = super::commands::stop_extension(&app, &summary.id);
+                    if disabled.and(stopped).is_ok() && !summary.revoked {
+                        audit::record(
+                            &app,
+                            AuditEvent::RevokeHit,
+                            &summary.id,
+                            Some(&summary.version),
+                            Some(reason),
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     Ok(EncryptedCatalogViewDto {
         source_id: outer.source_id,
@@ -279,11 +325,22 @@ pub async fn ext_v2_install_plugin(
     plugin_id: String,
     version: String,
 ) -> AppResult<OperationResult> {
+    let _mutation = super::mutation_guard()?;
     if !private_vault::is_unlocked() {
         return Err(AppError::new(
             "VAULT_LOCKED",
             "Unlock the extension center first.",
         ));
+    }
+    if !manifest::is_valid_extension_id(&plugin_id) {
+        return Err(AppError::invalid_input(format!(
+            "invalid extension id `{plugin_id}`"
+        )));
+    }
+    if !manifest::is_valid_semver(&version) {
+        return Err(AppError::invalid_input(format!(
+            "invalid extension version `{version}`"
+        )));
     }
     let base = validate_https_base(&base_url)?;
     let root_pk = decode_root_pubkey(&root_pubkey_b64)?;
@@ -302,6 +359,7 @@ pub async fn ext_v2_install_plugin(
 
     let outer_bytes = anonymous_get_bytes(
         &format!("{base}/registry-v2.json"),
+        V2_FETCH_TIMEOUT,
         super::encrypted_v2::MAX_OUTER_REGISTRY_BYTES,
     )
     .await?;
@@ -313,11 +371,18 @@ pub async fn ext_v2_install_plugin(
         .and_then(|v| v.as_str())
         .ok_or_else(|| AppError::new("V2_SCHEMA_INVALID", "Missing sourceId."))?;
     let highest = wm_store.highest_for(src_id)?;
-    let (outer, _) = verify_outer_registry(&outer_bytes, &root_pk, highest, Utc::now())?;
+    let (outer, active_pk) = verify_outer_registry(&outer_bytes, &root_pk, highest, Utc::now())?;
+    if outer.source_id != src_id {
+        return Err(AppError::new(
+            "V2_SCHEMA_INVALID",
+            "Outer registry sourceId mismatch.",
+        ));
+    }
 
     let _tx_lock = acquire_plugin_tx_lock(&outer.source_id, &plugin_id)?;
     let journal = InstallJournal::new(&records_root);
     let staging_dir = exts_root.join(format!(".v2-stage-{plugin_id}-{}", uuid::Uuid::new_v4()));
+    let tmp_zip = exts_root.join(format!(".v2-dl-{plugin_id}-{}.zip", uuid::Uuid::new_v4()));
     let now_unix = Utc::now().timestamp();
     let mut tx = InstallTransaction {
         tx_id: uuid::Uuid::new_v4().to_string(),
@@ -333,116 +398,159 @@ pub async fn ext_v2_install_plugin(
     };
     journal.write(&tx)?;
 
-    let catalog_ct = anonymous_get_bytes(
-        &format!("{base}/blobs/{}", outer.catalog_blob.resource_id),
-        MAX_V2_BLOB_BYTES,
-    )
-    .await?;
-    let inner_plain = decrypt_blob_for_device(
-        &catalog_ct,
-        &outer.catalog_blob,
-        &outer.source_id,
-        outer.revision,
-        "catalog",
-        &device,
-    )?;
-    let inner: InnerCatalogV2 = serde_json::from_slice(&inner_plain)
-        .map_err(|_| AppError::new("V2_INNER_SCHEMA_INVALID", "Invalid inner catalog."))?;
+    let outcome: AppResult<()> = async {
+        let catalog_url = validate_blob_url(&base, &outer.catalog_blob.resource_id)?;
+        let catalog_ct =
+            anonymous_get_bytes(&catalog_url, V2_FETCH_TIMEOUT, MAX_V2_BLOB_BYTES).await?;
+        let inner_plain = decrypt_blob_for_device(
+            &catalog_ct,
+            &outer.catalog_blob,
+            &outer.source_id,
+            outer.revision,
+            "catalog",
+            &device,
+        )?;
+        let inner: InnerCatalogV2 = serde_json::from_slice(&inner_plain)
+            .map_err(|_| AppError::new("V2_INNER_SCHEMA_INVALID", "Invalid inner catalog."))?;
+        if inner.source_id != outer.source_id || inner.revision != outer.revision {
+            return Err(AppError::new(
+                "V2_INNER_SCHEMA_INVALID",
+                "Inner catalog sourceId or revision does not match signed outer header.",
+            ));
+        }
 
-    if inner
-        .revoked
-        .iter()
-        .any(|r| r.id == plugin_id && r.version == version)
-    {
-        let _ = journal.remove(&outer.source_id, &plugin_id);
-        return Err(AppError::new(
-            "V2_VERSION_REVOKED",
-            "This plugin version has been revoked.",
-        ));
-    }
+        if let Some(reason) = v2_revocation_hit(&inner.revoked, &plugin_id, &version) {
+            return Err(AppError::new(
+                "V2_VERSION_REVOKED",
+                format!("This plugin version has been revoked: {reason}"),
+            ));
+        }
 
-    let ver_entry = inner
-        .plugins
-        .iter()
-        .find(|p| p.id == plugin_id)
-        .and_then(|p| {
-            p.versions
-                .iter()
-                .find(|v| v.version == version && !v.yanked)
-        })
-        .ok_or_else(|| AppError::invalid_input("Requested plugin version not found or yanked."))?;
+        let ver_entry = inner
+            .plugins
+            .iter()
+            .find(|p| p.id == plugin_id)
+            .and_then(|p| {
+                p.versions
+                    .iter()
+                    .find(|v| v.version == version && !v.yanked)
+            })
+            .ok_or_else(|| {
+                AppError::invalid_input("Requested plugin version not found or yanked.")
+            })?;
 
-    let pkg_ct = anonymous_get_bytes(
-        &format!("{base}/blobs/{}", ver_entry.package_blob.resource_id),
-        MAX_V2_BLOB_BYTES,
-    )
-    .await?;
-    let pkg_zip = decrypt_blob_for_device(
-        &pkg_ct,
-        &ver_entry.package_blob,
-        &outer.source_id,
-        outer.revision,
-        "package",
-        &device,
-    )?;
+        let pkg_url = validate_blob_url(&base, &ver_entry.package_blob.resource_id)?;
+        let pkg_ct = anonymous_get_bytes(&pkg_url, V2_PACKAGE_TIMEOUT, MAX_V2_BLOB_BYTES).await?;
+        let pkg_zip = decrypt_blob_for_device(
+            &pkg_ct,
+            &ver_entry.package_blob,
+            &outer.source_id,
+            outer.revision,
+            "package",
+            &device,
+        )?;
 
-    // Verify plaintext ZIP size & SHA-256.
-    let digest_bytes = Sha256::digest(&*pkg_zip);
-    let mut actual_sha = String::with_capacity(digest_bytes.len() * 2);
-    for b in digest_bytes {
-        use std::fmt::Write as _;
-        let _ = write!(&mut actual_sha, "{b:02x}");
-    }
-    if pkg_zip.len() as u64 != ver_entry.plaintext_size || actual_sha != ver_entry.plaintext_sha256
-    {
-        let _ = journal.remove(&outer.source_id, &plugin_id);
-        return Err(AppError::new(
-            "V2_PLAINTEXT_MISMATCH",
-            "Decrypted package digest does not match signed inner catalog.",
-        ));
-    }
+        // Verify plaintext ZIP size & SHA-256.
+        let digest_bytes = Sha256::digest(&*pkg_zip);
+        let mut actual_sha = String::with_capacity(digest_bytes.len() * 2);
+        for b in digest_bytes {
+            use std::fmt::Write as _;
+            let _ = write!(&mut actual_sha, "{b:02x}");
+        }
+        if pkg_zip.len() as u64 != ver_entry.plaintext_size
+            || actual_sha != ver_entry.plaintext_sha256
+        {
+            return Err(AppError::new(
+                "V2_PLAINTEXT_MISMATCH",
+                "Decrypted package digest does not match signed inner catalog.",
+            ));
+        }
 
-    tx.stage = TxStage::Stage;
-    tx.updated_at_unix = Utc::now().timestamp();
-    journal.write(&tx)?;
+        tx.stage = TxStage::Stage;
+        tx.updated_at_unix = Utc::now().timestamp();
+        journal.write(&tx)?;
 
-    let tmp_zip = staging_dir.with_extension("zip");
-    fs::create_dir_all(&staging_dir)
-        .map_err(|e| AppError::io(format!("create v2 staging dir: {e}")))?;
-    fs::write(&tmp_zip, &*pkg_zip).map_err(|e| AppError::io(format!("write tmp zip: {e}")))?;
-    let extract_res =
-        extraction::extract_extension_zip(&tmp_zip, &staging_dir, &ExtractLimits::default());
-    let _ = fs::remove_file(&tmp_zip);
-    if let Err(e) = extract_res {
-        let _ = fs::remove_dir_all(&staging_dir);
-        let _ = journal.remove(&outer.source_id, &plugin_id);
-        return Err(e);
-    }
+        fs::create_dir_all(&staging_dir)
+            .map_err(|e| AppError::io(format!("create v2 staging dir: {e}")))?;
+        fs::write(&tmp_zip, &*pkg_zip).map_err(|e| AppError::io(format!("write tmp zip: {e}")))?;
+        extraction::extract_extension_zip(&tmp_zip, &staging_dir, &ExtractLimits::default())?;
+        let _ = fs::remove_file(&tmp_zip);
 
-    // Validate manifest & per-file integrity before promoting.
-    let manifest_raw = fs::read_to_string(staging_dir.join(MANIFEST_FILE))
-        .map_err(|e| AppError::io(format!("read staged manifest: {e}")))?;
-    let parsed_manifest = manifest::ExtensionManifest::parse(&manifest_raw)?;
-    parsed_manifest.validate()?;
-    if parsed_manifest.id != plugin_id || parsed_manifest.version != version {
-        let _ = fs::remove_dir_all(&staging_dir);
-        let _ = journal.remove(&outer.source_id, &plugin_id);
-        return Err(AppError::invalid_input(
-            "Staged manifest id/version does not match requested encrypted package.",
-        ));
-    }
-    integrity::verify_bundle_integrity(&staging_dir, &parsed_manifest)?;
+        // Validate manifest v2, platform, engines, distribution, monotonicity & per-file integrity.
+        let manifest_raw = fs::read_to_string(staging_dir.join(MANIFEST_FILE))
+            .map_err(|e| AppError::io(format!("read staged manifest: {e}")))?;
+        let parsed_manifest = manifest::ExtensionManifest::parse(&manifest_raw)?;
+        if parsed_manifest.id != plugin_id || parsed_manifest.version != version {
+            return Err(AppError::forbidden_path(
+                "Staged manifest id/version does not match requested encrypted package.",
+            ));
+        }
+        if parsed_manifest.distribution != ExtensionDistribution::Market {
+            return Err(AppError::forbidden_path(
+                "Encrypted package manifest must declare distribution `market`.",
+            ));
+        }
+        parsed_manifest.ensure_supported_host()?;
+        let host_version = app.package_info().version.to_string();
+        if !parsed_manifest.satisfies_engines(&host_version) {
+            return Err(AppError::unsupported(format!(
+                "extension `{}` requires bench {}, current host is {host_version}",
+                parsed_manifest.id, parsed_manifest.engines.bench
+            )));
+        }
+        integrity::verify_bundle_integrity(&staging_dir, &parsed_manifest)?;
+        records::check_version_monotonic(&app, &plugin_id, &version)?;
 
-    tx.stage = TxStage::Commit;
-    tx.updated_at_unix = Utc::now().timestamp();
-    journal.write(&tx)?;
+        let canonical = super::signature::canonical_manifest_text(&manifest_raw)?;
+        let receipt = records::Receipt {
+            source_id: outer.source_id.clone(),
+            location_hash: records::digest(&base),
+            manifest_hash: Some(records::digest(&canonical)),
+            official: false,
+            plugin_id: plugin_id.clone(),
+            version: version.clone(),
+            sha256: ver_entry.plaintext_sha256.clone(),
+            signer: Some(records::digest(&BASE64.encode(active_pk))),
+            channel: "encrypted-v2".into(),
+        };
 
-    let live_dir = exts_root.join(&plugin_id);
-    extraction::promote_staged_bundle(&staging_dir, &live_dir, || {
-        records::record_verified_version(&app, &plugin_id, &version)?;
+        tx.stage = TxStage::Commit;
+        tx.updated_at_unix = Utc::now().timestamp();
+        journal.write(&tx)?;
+
+        let live_dir = exts_root.join(&plugin_id);
+        let _activation = super::activation::guard()?;
+        super::commands::stop_extension(&app, &plugin_id)?;
+        extraction::promote_staged_bundle(&staging_dir, &live_dir, || receipt.persist(&app))?;
+        super::activation::retired(&live_dir);
+        if let Ok(marker) = records::removal_marker(&app, &plugin_id) {
+            let _ = fs::remove_file(marker);
+        }
+        wm_store.advance(&outer.source_id, outer.revision)?;
+        audit::record(
+            &app,
+            AuditEvent::Install,
+            &plugin_id,
+            Some(&version),
+            Some("encrypted-v2"),
+        );
         Ok(())
-    })?;
-    wm_store.advance(&outer.source_id, outer.revision)?;
+    }
+    .await;
+
+    let _ = fs::remove_file(&tmp_zip);
+    if let Err(error) = outcome {
+        let _ = fs::remove_dir_all(&staging_dir);
+        let _ = journal.remove(&outer.source_id, &plugin_id);
+        audit::record(
+            &app,
+            AuditEvent::VerifyFail,
+            &plugin_id,
+            Some(&version),
+            Some(&error.message),
+        );
+        return Err(error);
+    }
     let _ = journal.remove(&outer.source_id, &plugin_id);
 
     Ok(OperationResult {
@@ -457,6 +565,11 @@ pub async fn ext_v2_install_plugin(
 /// M3.6: Return code/config/user-data/cache byte breakdown for an installed plugin.
 #[tauri::command]
 pub fn ext_data_accounting(app: AppHandle, plugin_id: String) -> AppResult<PluginDataAccounting> {
+    if !manifest::is_valid_extension_id(&plugin_id) {
+        return Err(AppError::invalid_input(format!(
+            "invalid extension id `{plugin_id}`"
+        )));
+    }
     let app_data = app
         .path()
         .app_data_dir()
@@ -473,17 +586,19 @@ pub fn ext_data_accounting(app: AppHandle, plugin_id: String) -> AppResult<Plugi
 /// M5.2: List persisted background tasks.
 #[tauri::command]
 pub fn ext_tasks_list(app: AppHandle) -> AppResult<Vec<BackgroundTask>> {
+    if !private_vault::is_unlocked() {
+        return Err(AppError::new(
+            "VAULT_LOCKED",
+            "Unlock the extension center first.",
+        ));
+    }
+    let _lock = TASK_QUEUE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = task_queue_path(&app)?;
     let mut queue = TaskQueue::open(path)?;
     let _ = queue.reconcile_after_restart()?;
-    let raw = match fs::read(task_queue_path(&app)?) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-        Err(e) => return Err(AppError::io(format!("read tasks: {e}"))),
-    };
-    let map: std::collections::BTreeMap<String, BackgroundTask> =
-        serde_json::from_slice(&raw).unwrap_or_default();
-    Ok(map.into_values().collect())
+    Ok(queue.list())
 }
 
 /// M5.2: Submit an idempotent background task.
@@ -494,18 +609,51 @@ pub fn ext_tasks_submit(
     idempotency_key: String,
     lane: TaskLane,
 ) -> AppResult<BackgroundTask> {
+    if !private_vault::is_unlocked() {
+        return Err(AppError::new(
+            "VAULT_LOCKED",
+            "Unlock the extension center first.",
+        ));
+    }
+    let owner = owner.trim();
+    let idempotency_key = idempotency_key.trim();
+    if owner.is_empty() || owner.len() > 128 || owner.chars().any(char::is_control) {
+        return Err(AppError::invalid_input("Invalid task owner."));
+    }
+    if idempotency_key.is_empty()
+        || idempotency_key.len() > 256
+        || idempotency_key.chars().any(char::is_control)
+    {
+        return Err(AppError::invalid_input("Invalid task idempotency key."));
+    }
+    let _lock = TASK_QUEUE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = task_queue_path(&app)?;
     let mut queue = TaskQueue::open(path)?;
-    let (task, _) = queue.submit(owner, idempotency_key, lane)?;
+    let (task, _) = queue.submit(owner.to_owned(), idempotency_key.to_owned(), lane)?;
     Ok(task)
 }
 
 /// M5.2: Cancel a queued/running background task.
 #[tauri::command]
 pub fn ext_tasks_cancel(app: AppHandle, task_id: String) -> AppResult<bool> {
+    if !private_vault::is_unlocked() {
+        return Err(AppError::new(
+            "VAULT_LOCKED",
+            "Unlock the extension center first.",
+        ));
+    }
+    let task_id = task_id.trim();
+    if task_id.is_empty() || task_id.len() > 128 || task_id.chars().any(char::is_control) {
+        return Err(AppError::invalid_input("Invalid task ID."));
+    }
+    let _lock = TASK_QUEUE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let path = task_queue_path(&app)?;
     let mut queue = TaskQueue::open(path)?;
-    queue.cancel(&task_id)
+    queue.cancel(task_id)
 }
 
 /// M5.6: Validate and return the topological execution plan for built-in workflow DAGs.
@@ -594,4 +742,70 @@ pub fn ext_workflows_preview(workflow_id: String) -> AppResult<WorkflowPreviewDt
         ordered_steps: ordered,
         step_count,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v2_base_url_blocks_ssrf_and_credentials() {
+        assert_eq!(
+            validate_https_base("https://raw.githubusercontent.com/org/repo/main/").unwrap(),
+            "https://raw.githubusercontent.com/org/repo/main"
+        );
+        for bad in [
+            "http://example.org/repo",
+            "https://127.0.0.1/repo",
+            "https://localhost/repo",
+            "https://169.254.169.254/latest/meta-data",
+            "https://10.0.0.1/repo",
+            "https://user:pass@example.org/repo",
+            "https://example.org/repo?foo=1",
+            "https://example.org/repo#frag",
+        ] {
+            assert!(
+                validate_https_base(bad).is_err(),
+                "expected `{bad}` to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn v2_blob_url_rejects_resource_id_traversal() {
+        let base = "https://raw.githubusercontent.com/org/repo/main";
+        assert_eq!(
+            validate_blob_url(base, "blob-cat_001.enc").unwrap(),
+            "https://raw.githubusercontent.com/org/repo/main/blobs/blob-cat_001.enc"
+        );
+        for bad in ["../secret", "a/b", "a\\b", "blob?x=1", "blob#1", ""] {
+            assert_eq!(
+                validate_blob_url(base, bad).unwrap_err().code,
+                "FORBIDDEN_PATH",
+                "expected resource_id `{bad}` to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn v2_revocation_hit_supports_wildcard_ranges_and_fail_closed() {
+        let revoked = vec![
+            InnerRevocationV2 {
+                id: "evil".into(),
+                version: "*".into(),
+                reason: "malware".into(),
+            },
+            InnerRevocationV2 {
+                id: "buggy".into(),
+                version: "<=1.2.0".into(),
+                reason: "vuln".into(),
+            },
+        ];
+        assert_eq!(
+            v2_revocation_hit(&revoked, "evil", "9.9.9"),
+            Some("malware")
+        );
+        assert_eq!(v2_revocation_hit(&revoked, "buggy", "1.2.0"), Some("vuln"));
+        assert_eq!(v2_revocation_hit(&revoked, "buggy", "1.2.1"), None);
+    }
 }

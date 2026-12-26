@@ -408,3 +408,9 @@ verify_official_release_archive 增加可选旧版本参数 BENCH_TEST_PREVIOUS_
 市场与已装列表复用搜索框，支持可选别名、标签、类别和平台。已装平台来自本地清单，未认领或不同版本不借用市场标签。可选搜索字段与发行摘要绑定，真实候选目录和 ZIP 回读通过。千条合成目录模拟 IPC 10 项通过，初始挂载 13 行。待真实客户端和跨端验收。
 
 写入收据前检查来源、官方标记、签名者、摘要和版本，损坏记录拒绝覆盖。实际 ZIP 升级演练验证异源拒绝、文件写入失败后旧版收据与水位恢复、禁用标记保留、重试成功。扩展模块 147 项，独立实包 1 项通过。未覆盖进程被杀后的恢复。
+
+### 安全与 UX 综合升级（2026-12-26）
+
+- [x] 前端安全与规范修复：`InstalledPanel` / `MarketPanel` 改用 `cn()` 拼接样式；`page.tsx` 移除直接命令调用并修复筛选空态误遮挡密文源标签页；`PrivateVaultGate` 防护畸形 URL 抛错、展示 `status.sources` 适配器/信任锚/异常元数据，并为清除令牌与自定义源移除（含 `clearCredential` 选项）接入 `DestructiveConfirmDialog`；`DiagnosticsPanel` 抽离 `useDiagnosticsController`（带 `useGuardedAsync` 重入与卸载守卫）、支持结构化 JSONL 日志解析/安全事件筛选/原始视图/复制，并为停止 Sidecar 接入 `DestructiveConfirmDialog`。
+- [x] 密文源 v2 信任披露与任务安全 UX：`EncryptedAndTasksPanel` 与 `useRoadmapPanelController` 增加 HTTPS 基址与 32 字节 Base64 Ed25519 根公钥校验、自定义根公钥偏离默认信任锚警示、目录过期/吊销横幅、按语言选择元数据（`selectMetadata`）、安装前显式信任确认弹窗，以及后台任务状态/通道本地化与取消前 `DestructiveConfirmDialog` 确认。
+- [x] 生命周期与错误国际化补齐：`InstalledPanel` 为已吊销插件使用 `destructive` 标记并支持按需查看单插件存储占用（`getPluginDataAccounting`）；`EmbeddedExtensionStage` 展示本地化错误详情与返回中心恢复入口；`src/i18n/locales/{zh,en}.json` 补齐 45 个 `extension_host` / v2 / 任务 / 工作流后端错误码双语翻译；`scripts/lib/platform.mjs` 加固 `cmd.exe` 参数转义并拒绝控制字符与 shell 元字符注入。

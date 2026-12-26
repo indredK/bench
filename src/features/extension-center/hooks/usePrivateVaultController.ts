@@ -177,10 +177,10 @@ export function usePrivateVaultController() {
     [begin, finish, t],
   )
   const confirmRemoval = useCallback(
-    async (reviewed: SourceRemoval) => {
+    async (reviewed: SourceRemoval, clearCredential?: boolean) => {
       if (!begin()) return false
       try {
-        setStatus(await removeSource(reviewed))
+        setStatus(await removeSource(reviewed, clearCredential))
         toast.success(t("extensionCenter.vault.removedSource"))
         return true
       } catch (error) {

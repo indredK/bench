@@ -290,6 +290,12 @@ impl ExtensionManifest {
                 )));
             }
         }
+        if !seen.contains(self.entry.index.as_str()) {
+            return Err(AppError::invalid_input(format!(
+                "manifest.files must include entry.index `{}`",
+                self.entry.index
+            )));
+        }
         Ok(())
     }
 
@@ -370,7 +376,7 @@ impl ExtensionEntry {
                 self.index
             )));
         }
-        if self.index.starts_with('/') || self.index.split('/').any(|seg| seg == "..") {
+        if !is_safe_relative_path(&self.index) || self.index.ends_with('/') {
             return Err(AppError::forbidden_path(format!(
                 "entry.index `{}` must be a relative path inside the bundle",
                 self.index
@@ -575,7 +581,10 @@ mod tests {
             "/absolute/index.html",
             "assets/../../evil.js",
             "C:/windows/win.ini",
-            "assets\\win-path.js",
+            r"assets\\win-path.js",
+            r"assets\\..\\evil.js",
+            "./assets/app.js",
+            "assets//app.js",
             "manifest.json",
             ".disabled",
             "assets/",
@@ -589,6 +598,33 @@ mod tests {
                 err.message
             );
         }
+    }
+
+    #[test]
+    fn rejects_unsafe_entry_paths_and_missing_entry_in_files() {
+        for bad_entry in [
+            r"sub\\index.html",
+            "C:index.html",
+            "./index.html",
+            "a//index.html",
+        ] {
+            let text = VALID_MANIFEST.replace(
+                "\"entry\": { \"index\": \"index.html\" }",
+                &format!("\"entry\": {{ \"index\": \"{bad_entry}\" }}"),
+            );
+            let err = ExtensionManifest::parse(&text).unwrap_err();
+            assert_eq!(
+                err.code, "FORBIDDEN_PATH",
+                "entry `{bad_entry}` should be rejected"
+            );
+        }
+        let missing_entry = VALID_MANIFEST.replace(
+            "\"entry\": { \"index\": \"index.html\" }",
+            "\"entry\": { \"index\": \"other.html\" }",
+        );
+        let err = ExtensionManifest::parse(&missing_entry).unwrap_err();
+        assert_eq!(err.code, "INVALID_INPUT");
+        assert!(err.message.contains("entry.index"));
     }
 
     #[test]

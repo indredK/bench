@@ -22,12 +22,10 @@ pub const EXT_WINDOW_PREFIX: &str = "ext-";
 /// 2. 该命令对插件场景是安全的（无凭据读写、无跨账号、无系统级破坏面）；
 /// 3. `docs/explanation/extension-workflow.md` 的能力面章节。
 pub const EXTENSION_ALLOWED_COMMANDS: &[&str] = &[
-    // extension host 自身
+    // extension host 自身（ext_set_enabled / ext_uninstall 为宿主专用，不向插件开放）
     "ext_poc_report",
     "ext_list_installed",
     "ext_open",
-    "ext_set_enabled",
-    "ext_uninstall",
     "ext_data_dir",
     // 能力面自助发现（返回本注册表快照，spec §9.4）
     "ext_capabilities",
@@ -313,6 +311,8 @@ mod tests {
             "handle_browser_open",
             "open_login_window",
             "proxy_login",
+            "ext_set_enabled",
+            "ext_uninstall",
         ] {
             assert!(
                 !is_command_allowed(command),
@@ -327,8 +327,6 @@ mod tests {
             "ext_poc_report",
             "ext_list_installed",
             "ext_open",
-            "ext_set_enabled",
-            "ext_uninstall",
             "ext_data_dir",
             "ext_capabilities",
             "ext_runtime_install",

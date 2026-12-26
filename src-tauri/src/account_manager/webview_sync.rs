@@ -266,7 +266,11 @@ async fn recover_from_window<R: Runtime>(
     {
         Ok(session) => session,
         Err(error) => {
-            eprintln!("[account_manager] webview sync capture failed for {account_id}: {error}");
+            eprintln!(
+                "[account_manager] webview sync capture failed (account={}, code={})",
+                super::types::redacted_account_tag(account_id),
+                error.code()
+            );
             // 分型出真实原因：一律折成 `noSessionData` 会把「IDB 采集被挡」
             // 「页面求值超时」「档案读取失败」都说成「Bench 里没有登录态」，
             // 于是用户被引导去重新登录，而真正的问题在采集端。

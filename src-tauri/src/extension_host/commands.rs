@@ -443,7 +443,16 @@ pub fn ext_open(app: AppHandle, extension_id: String, locale: Option<String>) ->
 /// 「清除残留数据」独立入口属插件中心 P4 项。同时清除版本水位，
 /// 使重装旧版本不被历史水位卡死。
 #[tauri::command]
-pub fn ext_uninstall(app: AppHandle, extension_id: String) -> AppResult<()> {
+pub fn ext_uninstall(
+    app: AppHandle,
+    webview: tauri::Webview,
+    extension_id: String,
+) -> AppResult<()> {
+    if webview.label() != "main" {
+        return Err(AppError::forbidden_path(
+            "ext_uninstall is only available to the host main window",
+        ));
+    }
     let _guard = super::mutation_guard()?;
     let _activation = super::activation::guard()?;
     let dir = extension_dir(&app, &extension_id)?;
@@ -497,7 +506,17 @@ pub(super) fn stop_extension(app: &AppHandle, id: &str) -> AppResult<()> {
 
 /// 启用/禁用插件（以 `.disabled` 标记实现；禁用时关闭已开窗口），返回新状态。
 #[tauri::command]
-pub fn ext_set_enabled(app: AppHandle, extension_id: String, enabled: bool) -> AppResult<bool> {
+pub fn ext_set_enabled(
+    app: AppHandle,
+    webview: tauri::Webview,
+    extension_id: String,
+    enabled: bool,
+) -> AppResult<bool> {
+    if webview.label() != "main" {
+        return Err(AppError::forbidden_path(
+            "ext_set_enabled is only available to the host main window",
+        ));
+    }
     let _guard = super::mutation_guard()?;
     let _activation = super::activation::guard()?;
     let dir = extension_dir(&app, &extension_id)?;
@@ -586,8 +605,10 @@ pub fn ext_poc_open(app: AppHandle) -> AppResult<String> {
     ext_open(app, POC_EXTENSION_ID.to_string(), None)
 }
 
+const MAX_DIAGNOSTIC_PAYLOAD_BYTES: usize = 32 * 1024;
+
 /// 接收插件页诊断上报并**追加**落盘（P3.3：由覆盖式改为追加式 JSONL，
-/// boot 事件不再覆盖先前 error；沿用审计日志的 2MB 环形滚动）。
+/// boot 事件不再覆盖先前 error；沿用审计日志的 2MB 环形滚动，并限制单条大小与脱敏）。
 #[tauri::command]
 pub fn ext_poc_report(app: AppHandle, payload: Value) -> AppResult<()> {
     let dir = app
@@ -597,19 +618,15 @@ pub fn ext_poc_report(app: AppHandle, payload: Value) -> AppResult<()> {
     fs::create_dir_all(&dir).map_err(|e| AppError::io(format!("create app data dir: {e}")))?;
 
     let path = dir.join(POC_RESULT_FILE);
-    audit::rotate_diagnostics(&path)?;
-    let mut line = serde_json::to_string(&payload)
+    let line = serde_json::to_string(&payload)
         .map_err(|e| AppError::internal(format!("serialize diagnostic payload: {e}")))?;
-    line.push('\n');
-    use std::io::Write as _;
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|e| AppError::io(format!("append diagnostics: {e}")))?;
-    file.write_all(line.as_bytes())
-        .map_err(|e| AppError::io(format!("append diagnostics: {e}")))?;
-    Ok(())
+    if line.len() > MAX_DIAGNOSTIC_PAYLOAD_BYTES {
+        return Err(AppError::invalid_input(
+            "diagnostic payload exceeds maximum allowed size",
+        ));
+    }
+    let sanitized = super::lifecycle::sanitize_diagnostic_line(&line);
+    audit::append_jsonl_line(&path, &sanitized)
 }
 
 fn retire_bundle(dir: &Path, marker: &Path) -> AppResult<()> {

@@ -158,7 +158,7 @@ pub(super) fn digest(value: &str) -> String {
 impl Receipt {
     fn check_manifest(&self, version: &str, canonical: &str) -> AppResult<()> {
         if self.version != version
-            || self.channel != "market"
+            || !matches!(self.channel.as_str(), "market" | "encrypted-v2")
             || self
                 .manifest_hash
                 .as_ref()
@@ -184,6 +184,15 @@ impl Receipt {
                 "MARKET_BINDING_CONFLICT",
                 "Plugin does not match receipt",
             ));
+        }
+        if self.channel == "encrypted-v2" {
+            if self.manifest_hash.is_none() || self.signer.is_none() || self.official {
+                return Err(AppError::new(
+                    "MARKET_BINDING_CONFLICT",
+                    "Invalid encrypted-v2 installation receipt",
+                ));
+            }
+            return Ok(());
         }
         if self.official && self.signer.is_none() && self.manifest_hash.is_some() {
             return Ok(());
@@ -228,6 +237,21 @@ impl Receipt {
 
     fn validate(&self, id: &str) -> AppResult<()> {
         use super::manifest::is_valid_sha256_hex;
+        let source_id_ok = match self.channel.as_str() {
+            "market" => uuid::Uuid::parse_str(&self.source_id).is_ok_and(|value| !value.is_nil()),
+            "encrypted-v2" => {
+                !self.source_id.is_empty()
+                    && self.source_id.len() <= 128
+                    && self
+                        .source_id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                    && self.manifest_hash.is_some()
+                    && self.signer.is_some()
+                    && !self.official
+            }
+            _ => false,
+        };
         if self.plugin_id != id
             || !is_valid_semver(&self.version)
             || !is_valid_sha256_hex(&self.sha256)
@@ -241,8 +265,7 @@ impl Receipt {
                 .as_deref()
                 .is_some_and(|h| !is_valid_sha256_hex(h))
             || (self.official && self.signer.is_some())
-            || self.channel != "market"
-            || uuid::Uuid::parse_str(&self.source_id).map_or(true, |value| value.is_nil())
+            || !source_id_ok
         {
             return Err(AppError::new(
                 "MARKET_BINDING_CONFLICT",
@@ -505,5 +528,30 @@ mod tests {
         assert!(next.check_previous(&old).is_ok());
         next.source_id = "second".into();
         assert!(next.check_previous(&old).is_err());
+    }
+
+    #[test]
+    fn encrypted_v2_receipt_persists_and_verifies_manifest_hash() {
+        let root = temp_root("enc-v2-receipt");
+        let canonical = r#"{"id":"demo"}"#;
+        let receipt = Receipt {
+            source_id: "src-private-1".into(),
+            location_hash: digest("https://example.org/registry-v2"),
+            manifest_hash: Some(digest(canonical)),
+            official: false,
+            plugin_id: "demo".into(),
+            version: "1.0.0".into(),
+            sha256: digest("zip-bytes"),
+            signer: Some(digest("ed25519-active-pk")),
+            channel: "encrypted-v2".into(),
+        };
+        receipt.persist_at(&root).expect("persist v2 receipt");
+        let loaded = Receipt::read_at(&root, "demo")
+            .expect("read v2 receipt")
+            .expect("present");
+        assert_eq!(loaded, receipt);
+        assert!(loaded.check_manifest("1.0.0", canonical).is_ok());
+        assert!(loaded.check_manifest("1.0.0", "tampered").is_err());
+        fs::remove_dir_all(&root).ok();
     }
 }

@@ -376,22 +376,26 @@ pub async fn restore_sessions_on_startup<R: Runtime>(
 
     for account_id in account_ids {
         match restore_session(state, &account_id) {
-            Ok(Some(_)) => match super::commands::refresh_one_impl(app.clone(), account_id.clone())
-                .await
-            {
-                Ok(account) if account.status == AccountSessionStatus::Ready => restored += 1,
-                Ok(_) => {}
-                Err(error) => {
-                    eprintln!("[account_manager] restore probe failed for {account_id}: {error}");
-                    set_status(
-                        app,
-                        state,
-                        &account_id,
-                        AccountSessionStatus::FetchFailed,
-                        false,
-                    )?;
+            Ok(Some(_)) => {
+                match super::commands::refresh_one_impl(app.clone(), account_id.clone()).await {
+                    Ok(account) if account.status == AccountSessionStatus::Ready => restored += 1,
+                    Ok(_) => {}
+                    Err(error) => {
+                        eprintln!(
+                            "[account_manager] restore probe failed (account={}, code={})",
+                            super::types::redacted_account_tag(&account_id),
+                            error.code()
+                        );
+                        set_status(
+                            app,
+                            state,
+                            &account_id,
+                            AccountSessionStatus::FetchFailed,
+                            false,
+                        )?;
+                    }
                 }
-            },
+            }
             Ok(None) => {
                 set_status(
                     app,
@@ -402,7 +406,11 @@ pub async fn restore_sessions_on_startup<R: Runtime>(
                 )?;
             }
             Err(error) => {
-                eprintln!("[account_manager] restore decrypt failed for {account_id}: {error}");
+                eprintln!(
+                    "[account_manager] restore decrypt failed (account={}, code={})",
+                    super::types::redacted_account_tag(&account_id),
+                    error.code()
+                );
                 set_status(
                     app,
                     state,
@@ -455,8 +463,9 @@ pub async fn persist_all_sessions_on_exit<R: Runtime>(
                 }
                 Ok(_) => {}
                 Err(error) => eprintln!(
-                    "[account_manager] exit cookie capture failed for {}: {error}",
-                    account.id
+                    "[account_manager] exit cookie capture failed (account={}, code={})",
+                    super::types::redacted_account_tag(&account.id),
+                    error.code()
                 ),
             }
             match browser_storage::capture_current_origin(&window, state, website).await {
@@ -466,8 +475,9 @@ pub async fn persist_all_sessions_on_exit<R: Runtime>(
                 }
                 Ok(None) => {}
                 Err(error) => eprintln!(
-                    "[account_manager] exit origin capture failed for {}: {error}",
-                    account.id
+                    "[account_manager] exit origin capture failed (account={}, code={})",
+                    super::types::redacted_account_tag(&account.id),
+                    error.code()
                 ),
             }
             if changed {

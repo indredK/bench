@@ -295,6 +295,49 @@ fn parse_github_release_download_url(url: &str) -> Option<(String, String, Strin
     None
 }
 
+/// Strictly anonymous, SSRF-vetted, DNS-pinned, streaming bounded fetch for encrypted v2 sources.
+/// Zero Authorization / PAT headers are ever attached, redirects are vetted per-hop, and
+/// body chunks are bounded incrementally to prevent OOM DoS.
+pub(super) async fn fetch_anonymous_bytes(
+    url: &str,
+    timeout: std::time::Duration,
+    max_bytes: usize,
+) -> AppResult<Vec<u8>> {
+    let mut response = market_request(url, timeout, None, None, None, true).await?;
+    if !response.status().is_success() {
+        return Err(AppError::new(
+            "V2_HTTP_ERROR",
+            format!(
+                "Encrypted source returned HTTP {}",
+                response.status().as_u16()
+            ),
+        ));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err(AppError::new(
+            "V2_BLOB_TOO_LARGE",
+            "Encrypted resource exceeded maximum allowed size.",
+        ));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| AppError::new("V2_NETWORK_ERROR", format!("Read response failed: {e}")))?
+    {
+        append_registry_chunk(&mut body, &chunk, max_bytes).map_err(|_| {
+            AppError::new(
+                "V2_BLOB_TOO_LARGE",
+                "Encrypted resource exceeded maximum allowed size.",
+            )
+        })?;
+    }
+    Ok(body)
+}
+
 /// GET a market URL only after vetting its URL and route. Direct requests pin their checked DNS
 /// answers; proxied requests rely on the explicitly matched system proxy for origin DNS. Redirects
 /// are handled manually so each hop gets its own URL validation and route decision.
@@ -1535,10 +1578,13 @@ pub struct ExtensionDiagnostics {
     pub runtime: Vec<String>,
 }
 
-/// 读取插件子系统诊断（宿主窗口专用；未加入 ext 网关白名单）。
+/// 读取插件子系统诊断（宿主窗口专用；未加入 ext 网关白名单；返回前脱敏）。
 #[tauri::command]
 pub fn ext_diagnostics(app: AppHandle) -> AppResult<ExtensionDiagnostics> {
-    let audit_lines = audit::read_recent(&app, 200)?;
+    let audit_lines = audit::read_recent(&app, 200)?
+        .into_iter()
+        .map(|line| super::lifecycle::sanitize_diagnostic_line(&line))
+        .collect();
     let runtime_path = app
         .path()
         .app_data_dir()
@@ -1546,7 +1592,10 @@ pub fn ext_diagnostics(app: AppHandle) -> AppResult<ExtensionDiagnostics> {
         .map_err(|e| AppError::internal(format!("resolve app data dir failed: {e}")))?;
     let runtime = match fs::read_to_string(&runtime_path) {
         Ok(text) => {
-            let lines: Vec<String> = text.lines().map(str::to_string).collect();
+            let lines: Vec<String> = text
+                .lines()
+                .map(super::lifecycle::sanitize_diagnostic_line)
+                .collect();
             let start = lines.len().saturating_sub(200);
             lines[start..].to_vec()
         }

@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
-import { PrivateVaultSettingsDialog } from "./PrivateVaultGate"
+import { formatRegistryIndexUrl, PrivateVaultSettingsDialog } from "./PrivateVaultGate"
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
-it("keeps organization and app credentials independent when clearing and saving", async () => {
+it("requires destructive confirmation before clearing credentials and keeps them independent", async () => {
   const save = vi.fn().mockResolvedValue(true)
   const close = vi.fn()
   render(
@@ -25,10 +25,23 @@ it("keeps organization and app credentials independent when clearing and saving"
   )
   const clear = screen.getAllByText("extensionCenter.vault.clearToken")
   fireEvent.click(clear[1])
-  expect(save).toHaveBeenCalledWith({ clearUpdateToken: true })
+  expect(save).not.toHaveBeenCalled()
+  const confirmButtons1 = screen.getAllByRole("button", {
+    name: "extensionCenter.vault.clearToken",
+  })
+  fireEvent.click(confirmButtons1[confirmButtons1.length - 1])
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ clearUpdateToken: true }))
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+
   fireEvent.click(clear[0])
-  expect(save).toHaveBeenCalledWith({ clearTokenFlag: true })
-  await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+  const confirmButtons2 = screen.getAllByRole("button", {
+    name: "extensionCenter.vault.clearToken",
+  })
+  fireEvent.click(confirmButtons2[confirmButtons2.length - 1])
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ clearTokenFlag: true }))
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+  expect(save).toHaveBeenCalledTimes(2)
+
   fireEvent.change(screen.getByLabelText("extensionCenter.vault.tokenLabel"), {
     target: { value: "organization" },
   })
@@ -44,8 +57,9 @@ it("keeps organization and app credentials independent when clearing and saving"
   await waitFor(() => expect(close).toHaveBeenCalledWith(false))
 })
 
-it("shows full registry paths and marks only the active custom source", () => {
+it("shows full registry paths, source health metadata, and survives malformed URLs", () => {
   const active = "https://example.com/one"
+  expect(formatRegistryIndexUrl("not a valid url")).toBe("not a valid url")
   render(
     <PrivateVaultSettingsDialog
       open
@@ -56,8 +70,21 @@ it("shows full registry paths and marks only the active custom source", () => {
         hasCustomPin: false,
         registrySource: "custom",
         registryUrl: active,
-        registryUrls: [active, "https://example.com/two"],
+        registryUrls: [active, "https://example.com/two", "://malformed-url"],
         privateRegistry: "https://example.com/private",
+        sources: [
+          {
+            sourceId: "src-1",
+            kind: "custom",
+            adapterKind: "privateHttps",
+            location: active,
+            enabled: true,
+            trustAnchorRef: "sha256:abcd1234",
+            hasCredential: true,
+            lastSuccessRevision: "rev-1",
+            lastError: "timeout",
+          },
+        ],
       }}
       busy={false}
       onOpenChange={vi.fn()}
@@ -70,9 +97,13 @@ it("shows full registry paths and marks only the active custom source", () => {
     screen.getByText("https://example.com/two/registry.json").parentElement?.textContent,
   ).not.toContain("✓")
   expect(screen.getByText("https://example.com/private/registry.json")).toBeTruthy()
+  expect(screen.getByText("://malformed-url")).toBeTruthy()
+  expect(screen.getByText("extensionCenter.vault.adapter.privateHttps")).toBeTruthy()
+  expect(screen.getByText("extensionCenter.vault.sourceTrustAnchor")).toBeTruthy()
+  expect(screen.getByText("extensionCenter.vault.sourceLastError")).toBeTruthy()
 })
 
-it("reviews bound plugins, allows cancellation and removes only the selected source", async () => {
+it("reviews bound plugins, allows cancellation, and passes optional clearCredential on removal", async () => {
   const location = "https://example.org/demo"
   const reviewed = { sourceId: "source", location, generation: 5, plugins: ["example-plugin"] }
   const preview = vi.fn().mockResolvedValue(reviewed)
@@ -103,11 +134,15 @@ it("reviews bound plugins, allows cancellation and removes only the selected sou
   fireEvent.click(button())
   expect(await screen.findByText("example-plugin")).toBeTruthy()
   expect(preview).toHaveBeenCalledWith(location)
-  fireEvent.click(screen.getByText("extensionCenter.cancel"))
+  const cancelButtons = screen.getAllByText("extensionCenter.cancel")
+  fireEvent.click(cancelButtons[cancelButtons.length - 1])
   expect(remove).not.toHaveBeenCalled()
+
   fireEvent.click(button())
-  fireEvent.click(await screen.findByText("extensionCenter.vault.confirmRemoval"))
-  await waitFor(() => expect(remove).toHaveBeenCalledWith(reviewed))
+  await screen.findByText("example-plugin")
+  fireEvent.click(screen.getByRole("checkbox"))
+  fireEvent.click(screen.getByText("extensionCenter.vault.confirmRemoval"))
+  await waitFor(() => expect(remove).toHaveBeenCalledWith(reviewed, true))
   expect(save).not.toHaveBeenCalled()
   const field = await screen.findByLabelText("extensionCenter.vault.registryUrlLabel")
   expect((field as HTMLInputElement).value).toBe("")

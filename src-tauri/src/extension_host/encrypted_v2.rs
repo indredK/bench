@@ -15,6 +15,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use aes_gcm::{
@@ -40,8 +41,22 @@ const SIG_DOMAIN_PREFIX: &[u8] = b"bench-registry-v2-sig\n";
 const ROTATION_DOMAIN_PREFIX: &[u8] = b"bench-registry-v2-rotate\n";
 const DEVICE_KEYRING_ACCOUNT: &str = "device-x25519.v1";
 
+static WATERMARK_LOCK: Mutex<()> = Mutex::new(());
+
+/// Validate an opaque encrypted blob resource ID (single safe path segment, no traversal or query).
+pub fn is_valid_resource_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id != "."
+        && id != ".."
+        && !id.contains("..")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeviceEnvelope {
     pub device_id: String,
     pub epk_b64: String,
@@ -50,7 +65,7 @@ pub struct DeviceEnvelope {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EncryptedBlobRef {
     pub resource_id: String,
     pub sha256: String,
@@ -60,7 +75,7 @@ pub struct EncryptedBlobRef {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KeyRotationV2 {
     pub new_public_key_b64: String,
     pub effective_from_revision: u64,
@@ -68,7 +83,7 @@ pub struct KeyRotationV2 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OuterRegistryV2 {
     pub schema_version: u32,
     pub source_id: String,
@@ -331,6 +346,16 @@ pub fn verify_outer_registry(
             ),
         ));
     }
+    if outer.source_id.trim().is_empty()
+        || outer.source_id.len() > 128
+        || !is_valid_resource_id(&outer.catalog_blob.resource_id)
+        || !super::manifest::is_valid_sha256_hex(&outer.catalog_blob.sha256)
+    {
+        return Err(AppError::new(
+            "V2_SCHEMA_INVALID",
+            "Outer registry contains invalid sourceId or catalogBlob metadata.",
+        ));
+    }
 
     let root_vk = VerifyingKey::from_bytes(trusted_root_pk)
         .map_err(|_| AppError::new("V2_SIGNATURE_INVALID", "Invalid trusted root public key."))?;
@@ -477,9 +502,18 @@ pub fn encrypt_blob_for_devices(
         rand::rng().fill_bytes(&mut wrap_nonce);
 
         let epk = X25519_BASEPOINT.mul_clamped(*eph_secret).to_bytes();
-        let shared = MontgomeryPoint(*recipient_pub)
-            .mul_clamped(*eph_secret)
-            .to_bytes();
+        let shared = Zeroizing::new(
+            MontgomeryPoint(*recipient_pub)
+                .mul_clamped(*eph_secret)
+                .to_bytes(),
+        );
+        // RFC 7748 §6.1: reject low-order recipient keys producing an all-zero shared secret.
+        if shared.iter().all(|&b| b == 0) {
+            return Err(AppError::new(
+                "V2_ENCRYPT_FAILED",
+                "Rejected low-order recipient X25519 public key.",
+            ));
+        }
         let kek = derive_wrap_key(&shared, source_id, resource_id, revision, device_id)?;
         let wrap_cipher = Aes256Gcm::new_from_slice(&*kek)
             .map_err(|_| AppError::internal("Failed to init wrap cipher."))?;
@@ -555,7 +589,14 @@ pub fn decrypt_blob_for_device(
         .decode(&env.wrapped_key_b64)
         .map_err(|_| AppError::new("V2_DECRYPT_FAILED", "Invalid wrapped key."))?;
 
-    let shared = MontgomeryPoint(epk).mul_clamped(*device.secret).to_bytes();
+    let shared = Zeroizing::new(MontgomeryPoint(epk).mul_clamped(*device.secret).to_bytes());
+    // RFC 7748 §6.1: abort if X25519 produces the all-zero low-order shared secret.
+    if shared.iter().all(|&b| b == 0) {
+        return Err(AppError::new(
+            "V2_DECRYPT_FAILED",
+            "Rejected low-order ephemeral X25519 public key.",
+        ));
+    }
     let kek = derive_wrap_key(
         &shared,
         source_id,
@@ -587,10 +628,10 @@ pub fn decrypt_blob_for_device(
                 )
             })?,
     );
-    let cek: [u8; 32] = cek_vec
-        .as_slice()
-        .try_into()
-        .map_err(|_| AppError::new("V2_DECRYPT_FAILED", "Unwrapped CEK has invalid length."))?;
+    let cek: Zeroizing<[u8; 32]> =
+        Zeroizing::new(cek_vec.as_slice().try_into().map_err(|_| {
+            AppError::new("V2_DECRYPT_FAILED", "Unwrapped CEK has invalid length.")
+        })?);
 
     let blob_nonce_vec = BASE64
         .decode(&blob_ref.nonce_b64)
@@ -599,7 +640,7 @@ pub fn decrypt_blob_for_device(
         .as_slice()
         .try_into()
         .map_err(|_| AppError::new("V2_DECRYPT_FAILED", "Invalid blob nonce length."))?;
-    let cipher = Aes256Gcm::new_from_slice(&cek)
+    let cipher = Aes256Gcm::new_from_slice(&*cek)
         .map_err(|_| AppError::new("V2_DECRYPT_FAILED", "Blob cipher init failed."))?;
     let aad = blob_aad(source_id, &blob_ref.resource_id, revision, kind);
     let plaintext = cipher
@@ -646,6 +687,9 @@ impl RevisionWatermarkStore {
 
     /// Monotonically raise the trusted revision watermark. Rejects any attempt to lower it.
     pub fn advance(&self, source_id: &str, revision: u64) -> AppResult<()> {
+        let _lock = WATERMARK_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut map = self.load_all()?;
         let current = map.get(source_id).copied().unwrap_or(0);
         if revision < current {
@@ -906,6 +950,54 @@ mod tests {
         );
         assert_eq!(store.highest_for("src-1").unwrap(), 5);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_low_order_x25519_keys_and_invalid_resource_ids() {
+        let dev = DeviceKeypair::generate("dev-low-order");
+        // Encrypting to an all-zero low-order public key must fail (RFC 7748 §6.1).
+        let err = encrypt_blob_for_devices(
+            b"secret",
+            "src-1",
+            "blob-1",
+            1,
+            "catalog",
+            &[("dev-zero", [0u8; 32])],
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "V2_ENCRYPT_FAILED");
+
+        // Decrypting an envelope carrying an all-zero ephemeral public key must fail.
+        let (ct, mut blob_ref) = encrypt_blob_for_devices(
+            b"secret",
+            "src-1",
+            "blob-1",
+            1,
+            "catalog",
+            &[(&dev.device_id, dev.public)],
+        )
+        .unwrap();
+        blob_ref.envelopes[0].epk_b64 = BASE64.encode([0u8; 32]);
+        let err = decrypt_blob_for_device(&ct, &blob_ref, "src-1", 1, "catalog", &dev).unwrap_err();
+        assert_eq!(err.code, "V2_DECRYPT_FAILED");
+
+        // Resource ID validation blocks traversal and query injection.
+        assert!(is_valid_resource_id("blob-cat_001.enc"));
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../secret",
+            "a/b",
+            "a\\b",
+            "blob?x=1",
+            "blob#1",
+        ] {
+            assert!(
+                !is_valid_resource_id(bad),
+                "expected `{bad}` to be rejected"
+            );
+        }
     }
 
     #[test]

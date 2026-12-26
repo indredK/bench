@@ -209,7 +209,11 @@ pub fn log_account_operation<R: tauri::Runtime>(
         Ok(())
     });
     if let Err(error) = result {
-        eprintln!("[account_manager] log_account_operation({account_id}) failed: {error}");
+        eprintln!(
+            "[account_manager] log_account_operation failed (account={}, code={})",
+            super::types::redacted_account_tag(account_id),
+            error.code()
+        );
     }
 }
 

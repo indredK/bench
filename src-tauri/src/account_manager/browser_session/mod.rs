@@ -364,7 +364,11 @@ async fn ensure_session_for_sync<R: Runtime>(
             Ok((recovered.session, recovered.outcome.recovered, reason))
         }
         Err(error) => {
-            eprintln!("[account_manager] bench webview sync failed for {account_id}: {error}");
+            eprintln!(
+                "[account_manager] bench webview sync failed (account={}, code={})",
+                super::types::redacted_account_tag(account_id),
+                error.code()
+            );
             let fallback = if existing_stale {
                 Some("staleSession".to_string())
             } else {

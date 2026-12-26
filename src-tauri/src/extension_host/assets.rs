@@ -107,21 +107,29 @@ impl<R: Runtime> ExtensionAssets<R> {
 ///
 /// manifest `files[].path` 与完整性校验共用（P3.1）。
 pub(crate) fn is_safe_relative_path(relative: &str) -> bool {
+    if relative.is_empty()
+        || relative.contains('\\')
+        || relative.contains('\0')
+        || relative
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return false;
+    }
     let candidate = Path::new(relative);
     if candidate.is_absolute() {
         return false;
     }
-    if candidate
-        .components()
-        .any(|c| matches!(c, Component::ParentDir | Component::RootDir))
-    {
+    if candidate.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::CurDir
+        )
+    }) {
         return false;
     }
-    // Windows 盘符（`C:\...`）与 UNC（`\\server\share`）：Unix 下它们是普通文件名，
+    // Windows 盘符（`C:\...` / `C:/...`）与 UNC（`\\server\share`）：Unix 下它们是普通文件名，
     // Windows 下会被解析为绝对路径，统一拒绝。
-    if relative.starts_with("\\\\") {
-        return false;
-    }
     let bytes = relative.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return false;
@@ -135,9 +143,19 @@ impl<R: Runtime> Assets<R> for ExtensionAssets<R> {
     }
 
     fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
-        if let Some(path) = self.resolve(key) {
-            if let Ok(bytes) = fs::read(&path) {
-                return Some(Cow::Owned(bytes));
+        if let (Some(root), Some(path)) = (self.root.get(), self.resolve(key)) {
+            if let (Ok(canonical_root), Ok(meta)) =
+                (fs::canonicalize(root), fs::symlink_metadata(&path))
+            {
+                if !meta.file_type().is_symlink() && meta.file_type().is_file() {
+                    if let Ok(canonical_path) = fs::canonicalize(&path) {
+                        if canonical_path.starts_with(&canonical_root) {
+                            if let Ok(bytes) = fs::read(&canonical_path) {
+                                return Some(Cow::Owned(bytes));
+                            }
+                        }
+                    }
+                }
             }
         }
         self.inner.get(key)
@@ -263,8 +281,15 @@ mod tests {
         assert!(is_safe_relative_path("index.html"));
         assert!(is_safe_relative_path("assets/app.js"));
         for bad in [
+            "",
             "/abs",
             "//double",
+            "a//b.js",
+            "./index.html",
+            "a/./b.js",
+            "assets\\win-path.js",
+            "assets\\..\\evil.js",
+            "index\0.html",
             "C:/win.ini",
             "c:/win.ini",
             "\\\\server\\share",
@@ -286,5 +311,34 @@ mod tests {
         let p = provider(Some("/tmp/app/extensions"));
         assert_eq!(p.resolve(&AssetKey::from("ext/")), None);
         assert_eq!(p.resolve(&AssetKey::from("ext")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn get_rejects_symlinks_escaping_extension_root() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("bench-assets-sym-{}", uuid::Uuid::new_v4()));
+        let ext_dir = root.join("demo");
+        let outside =
+            std::env::temp_dir().join(format!("bench-assets-out-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&ext_dir).expect("mkdir ext");
+        fs::write(&outside, b"top-secret").expect("write outside");
+        fs::write(ext_dir.join("index.html"), b"ok").expect("write regular");
+        symlink(&outside, ext_dir.join("leak.txt")).expect("symlink");
+
+        let slot = new_root_slot();
+        let _ = slot.set(root.clone());
+        let assets = ExtensionAssets::<tauri::Wry>::new(Box::new(StubAssets), slot);
+
+        assert_eq!(
+            assets
+                .get(&AssetKey::from("ext/demo/index.html"))
+                .as_deref(),
+            Some(b"ok".as_slice())
+        );
+        assert!(assets.get(&AssetKey::from("ext/demo/leak.txt")).is_none());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&outside);
     }
 }
