@@ -34,29 +34,51 @@ function useEnvironments() {
   const [error, fail] = useState<AppErrorShape | null>(null)
   const [transfer, setTransfer] = useState<Transfer>()
   const lock = useRef(false)
+  const mounted = useRef(true)
+  const activeOff = useRef<(() => void) | undefined>(undefined)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      activeOff.current?.()
+      activeOff.current = undefined
+    }
+  }, [])
+
   const run = useCallback(async (action: RuntimeAction, ids: string[] = []) => {
     if (lock.current) return
     lock.current = true
-    working(true)
-    fail(null)
-    setTransfer(undefined)
+    if (mounted.current) {
+      working(true)
+      fail(null)
+      setTransfer(undefined)
+    }
     let off: (() => void) | undefined
     let live = true
     try {
-      if (ids.length && action !== "remove")
+      if (ids.length && action !== "remove") {
         off = await listenToPlatformEvent<Transfer>("bench-runtime-progress", ({ payload }) => {
-          if (live && ids.includes(payload.id)) setTransfer(payload)
+          if (live && mounted.current && ids.includes(payload.id)) setTransfer(payload)
         })
+        if (!mounted.current) {
+          off?.()
+          return
+        }
+        activeOff.current = off
+      }
       const result = await manageRuntime(action, ids)
+      if (!mounted.current) return
       set(result)
       return result
     } catch (e) {
-      fail(parseCommandError(e))
+      if (mounted.current) fail(parseCommandError(e))
     } finally {
       live = false
       off?.()
+      if (activeOff.current === off) activeOff.current = undefined
       lock.current = false
-      working(false)
+      if (mounted.current) working(false)
     }
   }, [])
   useEffect(() => {
@@ -155,10 +177,14 @@ export function RuntimeManager({ request, close, proceed, packageBytes }: Props)
         </div>
       )}
       {error && (
-        <div role="alert" className="text-destructive text-sm break-all">
-          {translateError(t, error)}
+        <div
+          role="alert"
+          className="border-destructive/40 bg-destructive/10 text-destructive flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-xs break-all"
+        >
+          <span className="min-w-0 flex-1">{translateError(t, error)}</span>
           <Button
             variant="outline"
+            size="sm"
             disabled={busy}
             onClick={() => {
               choose(undefined)
@@ -340,6 +366,7 @@ export function RuntimeManager({ request, close, proceed, packageBytes }: Props)
               {label("cancel")}
             </Button>
             <Button
+              variant={action === "remove" ? "destructive" : "default"}
               disabled={busy || !report || unsupported || !!error}
               onClick={() => void confirm()}
             >

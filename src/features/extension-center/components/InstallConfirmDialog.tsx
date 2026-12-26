@@ -114,12 +114,18 @@ export function InstallConfirmDialog({
                 </details>
               </div>
             ) : (
-              <p role="alert">{t("extensionCenter.market.incompletePreview")}</p>
+              <p
+                role="alert"
+                className="border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-3 py-2 text-xs"
+              >
+                {t("extensionCenter.market.incompletePreview")}
+              </p>
             )}
             {preview.claimRequired && (
-              <label className="flex items-start gap-2">
+              <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
                 <input
                   type="checkbox"
+                  className="mt-0.5 shrink-0"
                   disabled={committing}
                   checked={claimed === preview}
                   onChange={(event) => setClaimed(event.target.checked ? preview : null)}
@@ -147,7 +153,12 @@ export function InstallConfirmDialog({
                   </label>
                 </>
               ) : (
-                <p role="alert">{t("extensionCenter.market.runtimeMissing")}</p>
+                <p
+                  role="alert"
+                  className="border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-2.5 py-2 text-xs"
+                >
+                  {t("extensionCenter.market.runtimeMissing")}
+                </p>
               )}
             </section>
             {installedVersion && (
@@ -160,19 +171,21 @@ export function InstallConfirmDialog({
                 {t("extensionCenter.market.requestedPermissions")}
               </p>
               {preview.addedCommands === null && (
-                <p className="mb-2 text-xs">{t("extensionCenter.market.unverifiedPrevious")}</p>
+                <p className="mb-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-900 dark:text-amber-200">
+                  {t("extensionCenter.market.unverifiedPrevious")}
+                </p>
               )}
               {preview.aclCommands.length === 0 ? (
                 <p className="text-muted-foreground rounded border border-dashed p-2 text-xs">
                   {t("extensionCenter.market.noPermissions")}
                 </p>
               ) : (
-                <ul className="bg-muted/30 max-h-40 overflow-auto rounded border p-2">
+                <ul className="bg-muted/30 max-h-40 space-y-1 overflow-auto rounded border p-2">
                   {preview.aclCommands.map((command) => (
                     <li key={command} className="font-mono text-xs break-all">
                       {command}
                       {preview.addedCommands?.includes(command) && (
-                        <strong className="ml-2 font-sans">
+                        <strong className="ml-2 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 font-sans text-[11px] text-amber-900 dark:text-amber-200">
                           {t("extensionCenter.market.addedPermission")}
                         </strong>
                       )}
@@ -184,7 +197,14 @@ export function InstallConfirmDialog({
             <p className="text-muted-foreground text-xs">{t("extensionCenter.market.trustNote")}</p>
           </div>
         )}
-        {readOnly && !committing && <p role="alert">{t("extensionCenter.market.snapshotOnly")}</p>}
+        {readOnly && !committing && (
+          <p
+            role="alert"
+            className="border-destructive/40 bg-destructive/10 text-destructive rounded-md border px-3 py-2 text-xs"
+          >
+            {t("extensionCenter.market.snapshotOnly")}
+          </p>
+        )}
         <DialogFooter>
           <Button variant="ghost" onClick={onCancel} disabled={committing}>
             {t("extensionCenter.cancel")}
