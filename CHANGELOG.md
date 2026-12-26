@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.53.0](https://github.com/indredK/bench/compare/v1.52.0...v1.53.0) (2026-12-26)
+
+
+### Features
+
+* **extension-center:** upgrade trust disclosure, diagnostics, storage accounting, and i18n ([af91b65](https://github.com/indredK/bench/commit/af91b6545b196605737ef085dbda5dfb2027e7f8))
+
+
+### Bug Fixes
+
+* **security:** harden extension_host, account_manager logging & upgrade extension-center ([1a966de](https://github.com/indredK/bench/commit/1a966de0645a737c1dfbdcde2dd09cca622223d4))
+* **security:** harden extension_host, account_manager logging, and platform shell helper ([8729fc6](https://github.com/indredK/bench/commit/8729fc69de5ceed635142e3d653095ad03440b42))
+
 ## [1.52.0](https://github.com/indredK/bench/compare/v1.51.0...v1.52.0) (2026-12-25)
 
 
