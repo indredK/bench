@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.52.0](https://github.com/indredK/bench/compare/v1.51.0...v1.52.0) (2026-12-25)
+
+
+### Features
+
+* **extension-center:** M1-M5 encrypted v2 registry, lifecycle recovery, and host workflows ([#287](https://github.com/indredK/bench/issues/287)) ([59aeac3](https://github.com/indredK/bench/commit/59aeac35d52f37f524667cb587fc8e2d8696bd6d))
+
+
+### Bug Fixes
+
+* **ci,security:** fix cache-cleanup, switch to macos-15 runner, add SECURITY.md and fix CodeQL alerts ([#289](https://github.com/indredK/bench/issues/289)) ([c76f8cc](https://github.com/indredK/bench/commit/c76f8ccbd523387d20b6bae9107aa031dc849aef))
+
 ## [1.51.0](https://github.com/indredK/bench/compare/v1.50.0...v1.51.0) (2026-12-22)
 
 
