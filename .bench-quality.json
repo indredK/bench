@@ -14,7 +14,7 @@
     "scripts/quality/install-hooks.mjs": "16ac817c2b26de798d33878a7f294f79ee63f54d3a2637f5de60ac37c3583a2d",
     "commitlint.config.js": "13697fba68e67123367a54e35528f6098765d327b39d3dca3454c8f79de07d79",
     ".markdown-link-check.json": "ad03b7699377c22c3fee72d12cc208f3999b7dc73a03e63b656b793f832f4126",
-    "scripts/quality/check-markdown-links.mjs": "cc2d63183cf7bf5dd8951cfdcf619d0360f9b686b4e17ac07dde6c74b35e82e3",
+    "scripts/quality/check-markdown-links.mjs": "e7ded2b3aa624a483d623cb32567834f30a13ad8edb5726dca56c1e777d06b48",
     "scripts/quality/check-changed-paths.mjs": "75110323a1ab3c7027a7345141f0643ab012bfe23adcff0608a901f99bf193c5",
     "scripts/quality/check-i18n-guards.mjs": "f877cbd1c3ec840de0ec98154fb47ada2eaa94bde8e87a9410e7f480c50b4e34",
     "scripts/quality/check-docs-consistency.mjs": "308b30f63757ea6c078d4758c9b37eaf76cbb578c680f05bd5b1386e50fef778",
