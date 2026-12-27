@@ -25,6 +25,11 @@ import { cn } from "@/lib/utils"
 /** Safely format a registry base URL to its `registry.json` index URL without throwing on malformed input. */
 export function formatRegistryIndexUrl(url: string): string {
   const trimmed = url.trim()
+  if (
+    trimmed.replace(/\/$/, "") ===
+    "https://raw.githubusercontent.com/kindred-plugin-market/bench-registry-encrypted/main"
+  )
+    return trimmed.replace(/\/$/, "") + "/channel.json"
   if (!trimmed) return trimmed
   try {
     return new URL("registry.json", trimmed.endsWith("/") ? trimmed : `${trimmed}/`).href
@@ -138,7 +143,6 @@ export function PrivateVaultSettingsDialog({
   const [probe, setProbe] = useState<SourceProbe | null>(null)
   const [registryUrl, setRegistryUrl] = useState(status.registryUrl ?? "")
   const [updateToken, setUpdateToken] = useState("")
-  const [token, setToken] = useState("")
   const [currentPin, setCurrentPin] = useState("")
   const [newPin, setNewPin] = useState("")
 
@@ -164,12 +168,10 @@ export function PrivateVaultSettingsDialog({
         registryUrl: needsProbe && probe ? probe.location : registryUrl,
         ...(needsProbe && probe ? { sourceReview: probe.reviewId } : {}),
         updateToken: updateToken.trim() || undefined,
-        token: token.trim() ? token : undefined,
       })
       setProbe(null)
       if (ok) {
         setUpdateToken("")
-        setToken("")
         onOpenChange(false)
       }
     } finally {
@@ -208,7 +210,6 @@ export function PrivateVaultSettingsDialog({
               {(
                 [
                   ["default", t("extensionCenter.vault.sourceDefault"), status.defaultRegistry],
-                  ["private", t("extensionCenter.vault.sourcePrivate"), status.privateRegistry],
                   ["custom", t("extensionCenter.vault.sourceCustom"), status.registryUrl],
                   ...(status.registryUrls ?? [])
                     .filter((url) => url !== status.registryUrl)
@@ -251,24 +252,21 @@ export function PrivateVaultSettingsDialog({
                         </span>
                       </p>
                     )}
-                    {id !== "default" &&
-                      id !== "private" &&
-                      onReviewRemoval &&
-                      onConfirmRemoval && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy}
-                          aria-label={t("extensionCenter.vault.removeSource") + " " + url}
-                          onClick={async () => {
-                            setClearCredOnRemove(false)
-                            setRemoval(await onReviewRemoval(url))
-                          }}
-                        >
-                          {t("extensionCenter.vault.removeSource")}
-                        </Button>
-                      )}
+                    {id !== "default" && onReviewRemoval && onConfirmRemoval && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy}
+                        aria-label={t("extensionCenter.vault.removeSource") + " " + url}
+                        onClick={async () => {
+                          setClearCredOnRemove(false)
+                          setRemoval(await onReviewRemoval(url))
+                        }}
+                      >
+                        {t("extensionCenter.vault.removeSource")}
+                      </Button>
+                    )}
                   </div>
                 )
               })}
@@ -354,8 +352,8 @@ export function PrivateVaultSettingsDialog({
                 id: "market",
                 label: t("extensionCenter.vault.tokenLabel"),
                 saved: status.hasToken,
-                value: token,
-                set: setToken,
+                value: "",
+                set: undefined,
                 clear: { clearTokenFlag: true },
               },
               {
@@ -366,53 +364,57 @@ export function PrivateVaultSettingsDialog({
                 set: setUpdateToken,
                 clear: { clearUpdateToken: true },
               },
-            ].map((field) => (
-              <div key={field.id} className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  <label htmlFor={field.id + "-token"} className="text-xs font-medium">
-                    {field.label}
-                  </label>
-                  <span className="text-muted-foreground flex items-center gap-1 text-xs">
-                    {field.saved ? (
-                      <ShieldCheck size={12} className="text-emerald-500" />
-                    ) : (
-                      <ShieldAlert size={12} />
-                    )}
-                    {field.saved
-                      ? t("extensionCenter.vault.tokenSaved")
-                      : t("extensionCenter.vault.tokenMissing")}
-                  </span>
-                </div>
-                <div className="flex gap-2">
-                  <Input
-                    id={field.id + "-token"}
-                    type="password"
-                    autoComplete="new-password"
-                    value={field.value}
-                    onChange={(e) => field.set(e.target.value)}
-                    placeholder={t("extensionCenter.vault.tokenPlaceholder")}
-                    disabled={busy}
-                  />
-                  {field.saved && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        setClearTokenTarget({
-                          label: field.label,
-                          clear: field.clear,
-                          reset: () => field.set(""),
-                        })
+            ]
+              .filter((field) => field.id !== "market" || field.saved)
+              .map((field) => (
+                <div key={field.id} className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <label htmlFor={field.id + "-token"} className="text-xs font-medium">
+                      {field.label}
+                    </label>
+                    <span className="text-muted-foreground flex items-center gap-1 text-xs">
+                      {field.saved ? (
+                        <ShieldCheck size={12} className="text-emerald-500" />
+                      ) : (
+                        <ShieldAlert size={12} />
+                      )}
+                      {field.saved
+                        ? t("extensionCenter.vault.tokenSaved")
+                        : t("extensionCenter.vault.tokenMissing")}
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <Input
+                      id={field.id + "-token"}
+                      type="password"
+                      autoComplete="new-password"
+                      value={field.value}
+                      onChange={(e) => field.set?.(e.target.value)}
+                      placeholder={
+                        field.id === "market" ? "" : t("extensionCenter.vault.tokenPlaceholder")
                       }
-                    >
-                      {t("extensionCenter.vault.clearToken")}
-                    </Button>
-                  )}
+                      disabled={busy || field.id === "market"}
+                    />
+                    {field.saved && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          setClearTokenTarget({
+                            label: field.label,
+                            clear: field.clear,
+                            reset: () => field.set?.(""),
+                          })
+                        }
+                      >
+                        {t("extensionCenter.vault.clearToken")}
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
 
             <div className="border-border space-y-2 border-t pt-3">
               <div className="text-xs font-medium">

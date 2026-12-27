@@ -28,26 +28,14 @@ use crate::error::{AppError, AppResult};
 /// canonical registry 基址环境变量（后端独占配置）。
 pub const REGISTRY_URL_ENV: &str = "BENCH_EXT_REGISTRY_URL";
 
-/// 官方插件市场基址（kindred-plugin-market org；env `BENCH_EXT_REGISTRY_URL`
-/// 未设置时作为默认源 —— P5：零配置即可用市场）。
-///
-/// ⚠️ 语义与 `registry_base_url()` 一致：这里是**目录基址**（不含 `registry.json`），
-/// 索引 URL = 基址 + `/registry.json`（`registry_index_url`）。写成文件 URL 会拼出
-/// `registry.json/registry.json` 双重路径（P5 实测踩坑）。
+/// The built-in URL resolves only to the signed encrypted channel pointer.
 pub const OFFICIAL_REGISTRY_URL: &str =
-    "https://raw.githubusercontent.com/kindred-plugin-market/plugin-market/main";
+    "https://raw.githubusercontent.com/kindred-plugin-market/bench-registry-encrypted/main";
 
-/// 私有官方插件市场基址前缀（同组织 `kindred-plugin-market/plugin-market-private`）。
-pub const OFFICIAL_PRIVATE_REGISTRY_PREFIX: &str =
-    "https://raw.githubusercontent.com/kindred-plugin-market/plugin-market-private/";
-
-/// 判断 registry 基址是否为官方源（官方源豁免 minisign 验签：
-/// 完整性由 registry sha256 + 包内 files 清单双通道兜底，spec §13）。
+/// No other origin may use the pinned host trust root.
 pub fn is_official_registry(base_url: &str) -> bool {
     let trimmed = base_url.trim_end_matches('/');
     trimmed == OFFICIAL_REGISTRY_URL.trim_end_matches('/')
-        || trimmed.starts_with(OFFICIAL_PRIVATE_REGISTRY_PREFIX)
-        || trimmed == OFFICIAL_PRIVATE_REGISTRY_PREFIX.trim_end_matches('/')
 }
 
 /// registry 目录 schema 版本（与本文件同步演进）。
@@ -306,7 +294,11 @@ pub(super) fn normalize_base(raw: &str) -> Option<String> {
 /// 从基址解析目录 JSON URL（约定：`<base>/registry.json`，spec §5.2 静态托管）。
 pub fn registry_index_url(base: &str) -> String {
     let base = base.trim_end_matches('/');
-    format!("{base}/registry.json")
+    if base == OFFICIAL_REGISTRY_URL {
+        format!("{base}/channel.json")
+    } else {
+        format!("{base}/registry.json")
+    }
 }
 
 /// Vet registry / download URLs against the public-internet egress policy.
@@ -642,7 +634,7 @@ mod official_fixture_tests {
         ));
         assert_eq!(
             registry_index_url(OFFICIAL_REGISTRY_URL),
-            "https://raw.githubusercontent.com/kindred-plugin-market/plugin-market/main/registry.json"
+            "https://raw.githubusercontent.com/kindred-plugin-market/bench-registry-encrypted/main/channel.json"
         );
     }
 }

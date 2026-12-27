@@ -111,6 +111,17 @@ pub(super) fn extract_with_capacity(
     limits: &ExtractLimits,
     capacity: impl FnOnce(&Path) -> AppResult<u64>,
 ) -> AppResult<()> {
+    let file = fs::File::open(zip_path)
+        .map_err(|e| AppError::io(format!("open {}: {e}", zip_path.display())))?;
+    extract_reader(file, target_dir, limits, capacity)
+}
+
+pub(super) fn extract_reader(
+    file: impl std::io::Read + std::io::Seek,
+    target_dir: &Path,
+    limits: &ExtractLimits,
+    capacity: impl FnOnce(&Path) -> AppResult<u64>,
+) -> AppResult<()> {
     // 目标目录不得是符号链接；不存在 → 创建；存在 → 必须为空。
     if target_dir.is_symlink() {
         return Err(AppError::forbidden_path(format!(
@@ -138,8 +149,6 @@ pub(super) fn extract_with_capacity(
         .canonicalize()
         .map_err(|e| AppError::io(format!("canonicalize target dir: {e}")))?;
 
-    let file = fs::File::open(zip_path)
-        .map_err(|e| AppError::io(format!("open {}: {e}", zip_path.display())))?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| AppError::forbidden_path(format!("plugin archive is not a valid zip: {e}")))?;
     if archive.len() > limits.max_entries {

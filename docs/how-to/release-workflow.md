@@ -31,6 +31,10 @@ cd src-tauri && cargo fmt --all -- --check && cargo clippy -- -D warnings && car
 - `cargo deny` 设 `yanked = "deny"`：依赖被撤回（yanked）时 main 会红。修法：`cd src-tauri && cargo update -p <crate>`，提交 `Cargo.lock`。
 - `deny.toml` 里已不再命中的 advisory ignore 会产生 `advisory-not-detected` 警告，可择机清理，但不是失败原因。
 
+## 插件中心发行
+
+宿主 tag 仅发布应用。插件与运行环境使用[本地发行工具](https://github.com/kindred-plugin-market/bench-registry-encrypted/blob/main/README.md)，单独发布签名目录。旧版明文目录和捆绑命令已停用。每次确认远端文件的大小和 SHA-256，再切换入口并通过宿主匿名读回。验收边界见[插件中心路线图](../modules/extension-center/roadmap.md)。
+
 ## 5. 发版
 
 1. 合并到 `main` 后，`release-please` 自动维护 **`chore(main): release X.Y.Z`** PR（含 `CHANGELOG.md` 与版本号）。
@@ -58,13 +62,11 @@ cd src-tauri && cargo fmt --all -- --check && cargo clippy -- -D warnings && car
 
 支持 `中文`、`简体中文`、`zh`、`zh-CN`、`zh-Hans` 和 `English`、`en`、`en-US`、`en-GB`。其他二级标题开启共享段落。正文由发布者提供，两种语言分别核对版本与平台范围。
 
-## 6. 子仓库（`kindred-plugin-market` 组织）
+## 6. 活动中心仓与已退役分仓（`kindred-plugin-market` 组织）
 
-| 仓库                       | 角色                                                   | 发布方式                                                |
-| -------------------------- | ------------------------------------------------------ | ------------------------------------------------------- |
-| `plugin-market`            | 插件源码 + `registry.json`（每个插件按版本发 Release） | release-please 按插件分组件发版；registry 随之同步      |
-| `command-market`           | 命令 `registry.json` + 登录规则 `rules.json`           | 静态文件，合并到 `main` 即生效（raw.githubusercontent） |
-| `bench-quality-cli`        | 质量门禁生成器（宿主 / 市场仓库的 hook 与脚本）        | 无发布；宿主通过 `update --profile` 同步                |
-| `bench-extension-template` | 插件作者模板                                           | 无发布                                                  |
+| 仓库                                 | 状态   | 说明                                                                                 |
+| ------------------------------------ | ------ | ------------------------------------------------------------------------------------ |
+| `bench-registry-encrypted`           | 活动   | 唯一公开密文中心：公开通用发行脚本、签名频道指针 `channel.json` 与哈希名密文 Release |
+| 其余原插件/命令/运行时/模板/工具分仓 | 已退役 | 均已关闭 GitHub Actions 且不再被宿主或发布链路引用；仅保留仓库历史，暂不删除或归档   |
 
-命令市场发布步骤见 `command-market/README.md`：改 `commands/<id>.json` → `pnpm run build:registry` → `check:indexes` → 源文件与索引同一个 commit。**更新命令 = 递增 `version`**，宿主据此判断「可更新」。
+插件、命令、登录规则、运行环境与原生应用的后续修改均在信任 Mac 上的本地目录完成，经本地打包、签名、加密并校验匿名回读后推进 `bench-registry-encrypted` 的 `channel.json`。

@@ -9,7 +9,7 @@
  * 「用到的 key 是否都在」。
  *
  * 插件来源（自动发现，二选一）：
- * - 默认：`<bench>/../kindred-plugin-market/plugin-market/extensions/`（真相源仓库）
+ * - 默认：`<bench>/../BenchLocal/sources/plugin-market/extensions/`（真相源仓库）
  * - 兼容：`<bench>/extensions/`（若本地仍保留）
  *
  * 用法：pnpm run audit:ext-i18n（非零退出码 = 有缺口）
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url"
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(scriptDir, "..", "..") // Bench 仓库根（宿主共享模块来源）
-const marketDefault = path.resolve(root, "..", "kindred-plugin-market", "plugin-market")
+const marketDefault = path.resolve(root, "..", "BenchLocal", "sources", "plugin-market")
 
 const args = process.argv.slice(2)
 const valueOf = (name) => {

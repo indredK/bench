@@ -20,8 +20,7 @@ import type {
   WorkflowPreviewDto,
 } from "@/lib/tauri/types/extension-center"
 
-export const DEFAULT_ENCRYPTED_REGISTRY_URL =
-  "https://raw.githubusercontent.com/kindred-plugin-market/bench-registry-encrypted/main"
+export const DEFAULT_ENCRYPTED_REGISTRY_URL = ""
 
 export const DEFAULT_ENCRYPTED_ROOT_PUBKEY = "qFSkKsXCMDwXoay3MHnqLPGvAas6i8ntvvM+AQTtPW0="
 
@@ -118,9 +117,8 @@ export function useRoadmapPanelController(onInstalled?: () => void) {
   }, [runTasksRefresh])
 
   useEffect(() => {
-    void refreshDevice()
     void refreshTasks()
-  }, [refreshDevice, refreshTasks])
+  }, [refreshTasks])
 
   const fetchCatalog = useCallback(async () => {
     if (!isValidHttpsRegistryUrl(baseUrl) || !isValidEd25519PubkeyB64(rootPubkeyB64)) return false

@@ -250,7 +250,7 @@ fn device_keyring_entry(app_identifier: &str) -> AppResult<keyring::Entry> {
     .map_err(|_| AppError::internal("Unable to access device secure storage."))
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     hex_encode(&digest)
 }

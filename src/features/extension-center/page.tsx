@@ -430,24 +430,12 @@ export default function ExtensionCenterPage() {
     ]),
   ]
   const activeSource =
-    status?.registrySource === "custom"
-      ? (status.registryUrl ?? "default")
-      : (status?.registrySource ?? "default")
+    status?.registrySource === "custom" ? (status.registryUrl ?? "default") : "default"
   const sources = [
     {
       key: "default",
       url: status?.defaultRegistry,
-      label:
-        t("extensionCenter.vault.sourceDefault") +
-        " · " +
-        (status?.defaultRegistry
-          ?.replace(/^https:\/\/raw\.githubusercontent\.com\/[^/]+\//, "")
-          .replace(/\/main$/, "") ?? "plugin-market"),
-    },
-    {
-      key: "private",
-      url: status?.privateRegistry,
-      label: t("extensionCenter.vault.sourcePrivate") + " · plugin-market-private",
+      label: t("extensionCenter.vault.sourceDefault"),
     },
     ...saved.map((url) => ({
       key: url,
@@ -644,8 +632,8 @@ export default function ExtensionCenterPage() {
                   return
                 }
                 const config =
-                  value === "private" || value === "default"
-                    ? { registrySource: value as "private" | "default" }
+                  value === "default"
+                    ? { registrySource: "default" as const }
                     : saved.includes(value)
                       ? { registrySource: "custom" as const, registryUrl: value }
                       : null

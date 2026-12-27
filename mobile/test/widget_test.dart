@@ -9,23 +9,19 @@ import 'package:flutter/material.dart';
 
 class TestCatalog extends Catalog {
   TestCatalog(this.items);
-  final List<Plugin> items;
-  List<Plugin>? remote;
+  List<Plugin> items;
   @override
   Future<List<Plugin>> local() async => items;
-  @override
-  Future<List<Plugin>> refresh() async =>
-      remote ?? (throw const FormatException());
 }
 
 void main() {
-  testWidgets('offline routes and live refresh without app upgrade',
+  testWidgets('offline routes and local reload without remote access',
       (tester) async {
     final store = TestCatalog(Plugin.parse(
         await rootBundle.loadString('assets/catalog.json', cache: false)));
     await tester.pumpWidget(MaterialApp(home: Market(catalog: store)));
     await tester.pumpAndSettle();
-    expect(find.text('正在使用本地目录'), findsOneWidget);
+    expect(find.text('本机可用'), findsOneWidget);
     for (final route
         in {'视频下载': '识别链接', '照片筛选': '选择照片', '本地转写': '选择音视频并开始'}.entries) {
       await tester.tap(find.text(route.key));
@@ -34,7 +30,7 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
     }
-    store.remote = [
+    store.items = [
       const Plugin('new-photo', '新照片', 'New photos', '1.0.0', 'photos.review')
     ];
     await tester.tap(find.byIcon(Icons.refresh));
@@ -44,7 +40,7 @@ void main() {
     await tester.tap(find.text('EN'));
     await tester.pumpAndSettle();
     expect(find.text('New photos'), findsOneWidget);
-    store.remote = [];
+    store.items = [];
     await tester.tap(find.byIcon(Icons.refresh));
     await tester.pumpAndSettle();
     expect(find.text('New photos'), findsNothing);

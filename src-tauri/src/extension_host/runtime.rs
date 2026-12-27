@@ -28,7 +28,7 @@ struct Asset {
     license: String,
 }
 #[derive(Deserialize, Serialize, Clone, PartialEq, Eq)]
-struct Plan {
+pub(super) struct Plan {
     id: String,
     tag: String,
     version: String,
@@ -38,44 +38,57 @@ struct Plan {
     en: String,
 }
 #[derive(Deserialize, Clone)]
-struct Catalog {
+pub(super) struct Catalog {
     tag: String,
     assets: Vec<Asset>,
     #[serde(skip)]
     plugins: BTreeMap<String, Plan>,
 }
-fn load_assets() -> AppResult<Catalog> {
-    let raw = include_bytes!("runtime/assets.json");
-    let key = VerifyingKey::from_bytes(include_bytes!("runtime/assets.pub"))
-        .map_err(|_| AppError::internal("Invalid runtime key"))?;
-    key.verify(
-        raw,
-        &Signature::from_bytes(include_bytes!("runtime/assets.sig")),
-    )
-    .map_err(|_| AppError::internal("Invalid runtime signature"))?;
-    let mut c: Catalog =
-        serde_json::from_slice(raw).map_err(|_| AppError::internal("Invalid runtime catalog"))?;
+impl Catalog {
+    pub(super) fn validate_channel(
+        &self,
+        files: &BTreeMap<String, super::encrypted_v2::EncryptedBlobRef>,
+    ) -> AppResult<()> {
+        let mut keys = std::collections::HashSet::new();
+        let invalid = || AppError::invalid_input("Invalid encrypted runtime descriptor");
+        if self.tag != "center-v1" || self.assets.is_empty() {
+            return Err(invalid());
+        }
+        for a in &self.assets {
+            let blob = files.get(&a.sha).ok_or_else(invalid)?;
+            if !super::manifest::is_valid_sha256_hex(&a.sha)
+                || !super::manifest::is_valid_sha256_hex(&a.tree)
+                || !super::manifest::is_valid_sha256_hex(&a.file)
+                || a.file != blob.resource_id
+                || a.bytes == 0
+                || a.bytes > 256 * 1024 * 1024
+                || a.bytes + 16 != blob.size
+                || !super::manifest::is_valid_extension_id(&a.id)
+                || !keys.insert((&a.id, &a.target))
+                || a.version.is_empty()
+                || !a.version.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+                || a.entry.is_empty()
+                || a.entry.contains(['\\', ':'])
+                || a.entry.split('/').any(|p| matches!(p, "" | "." | ".."))
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+}
+fn assets() -> AppResult<Catalog> {
+    let mut c = super::center::current()?.runtime();
     let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     c.assets.retain(|a| a.target == "any" || a.target == target);
     Ok(c)
 }
 
-// The embedded, signed assets cannot change during a process lifetime. Keep
-// mutable plugin declarations out of this cache and reload them on each status.
-fn assets() -> AppResult<&'static Catalog> {
-    static EMBEDDED: OnceLock<AppResult<Catalog>> = OnceLock::new();
-    EMBEDDED
-        .get_or_init(load_assets)
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
 fn catalog() -> AppResult<Catalog> {
-    catalog_at(&root()?.with_file_name("runtime-registry"))
+    catalog_at(&root()?.with_file_name("runtime-registry"), assets()?)
 }
 
-fn catalog_at(base: &Path) -> AppResult<Catalog> {
-    let mut c = assets()?.clone();
+fn catalog_at(base: &Path, mut c: Catalog) -> AppResult<Catalog> {
     if base.is_symlink() {
         return Ok(c);
     }
@@ -87,7 +100,7 @@ fn catalog_at(base: &Path) -> AppResult<Catalog> {
             }
             if let Ok(plan) = fs::read(&path)
                 .map_err(AppError::from)
-                .and_then(|v| decode(&v, &c.tag))
+                .and_then(|v| historical_plan(&v, &c.tag))
             {
                 if path.file_stem().and_then(|s| s.to_str()) == Some(plan.id.as_str()) {
                     c.plugins.insert(plan.id.clone(), plan);
@@ -102,14 +115,37 @@ struct Signed {
     payload: String,
     signature: Vec<u8>,
 }
+// Legacy signatures authorize only local historical plans. Never fetch their old URLs.
+fn historical_plan(bytes: &[u8], tag: &str) -> AppResult<Plan> {
+    decode(bytes, tag).or_else(|err| {
+        if tag == "center-v1" {
+            decode(bytes, "runtime-v1.0.0")
+        } else {
+            Err(err)
+        }
+    })
+}
 fn decode(bytes: &[u8], tag: &str) -> AppResult<Plan> {
     let invalid = || AppError::invalid_input("Invalid runtime declaration");
     let msg: Signed = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-    let key =
-        VerifyingKey::from_bytes(include_bytes!("runtime/assets.pub")).map_err(|_| invalid())?;
-    let sig = Signature::from_slice(&msg.signature).map_err(|_| invalid())?;
-    key.verify(msg.payload.as_bytes(), &sig)
+    let signature = Signature::from_slice(&msg.signature).map_err(|_| invalid())?;
+    if tag == "center-v1" {
+        let key = VerifyingKey::from_bytes(&super::center::root_key()?).map_err(|_| invalid())?;
+        key.verify_strict(
+            &[
+                b"bench-center-runtime-v1\n".as_slice(),
+                msg.payload.as_bytes(),
+            ]
+            .concat(),
+            &signature,
+        )
         .map_err(|_| invalid())?;
+    } else {
+        let key = VerifyingKey::from_bytes(include_bytes!("runtime/assets.pub"))
+            .map_err(|_| invalid())?;
+        key.verify(msg.payload.as_bytes(), &signature)
+            .map_err(|_| invalid())?;
+    }
     let plan: Plan = serde_json::from_str(&msg.payload).map_err(|_| invalid())?;
     if !super::manifest::is_valid_semver(&plan.version)
         || plan.tag != tag
@@ -120,15 +156,22 @@ fn decode(bytes: &[u8], tag: &str) -> AppResult<Plan> {
     Ok(plan)
 }
 pub(super) fn remember(entry: &super::registry::RegistryEntry) -> AppResult<()> {
-    remember_at(&root()?.with_file_name("runtime-registry"), entry)
+    remember_at(
+        &root()?.with_file_name("runtime-registry"),
+        entry,
+        &assets()?.tag,
+    )
 }
 
-fn remember_at(base: &Path, entry: &super::registry::RegistryEntry) -> AppResult<()> {
+pub(super) fn validate_declaration(
+    entry: &super::registry::RegistryEntry,
+    tag: &str,
+) -> AppResult<Plan> {
     let missing = || AppError::invalid_input("Missing or stale runtime declaration");
     let desc = entry.description.as_ref().ok_or_else(missing)?;
     let notice = desc.requirements.as_ref().ok_or_else(missing)?;
     let data = serde_json::to_vec(&desc.runtime).map_err(|_| missing())?;
-    let plan = decode(&data, &assets()?.tag)?;
+    let plan = decode(&data, tag)?;
     if plan.id != entry.id
         || !entry
             .versions
@@ -140,6 +183,14 @@ fn remember_at(base: &Path, entry: &super::registry::RegistryEntry) -> AppResult
     {
         return Err(missing());
     }
+    Ok(plan)
+}
+
+fn remember_at(base: &Path, entry: &super::registry::RegistryEntry, tag: &str) -> AppResult<()> {
+    let missing = || AppError::invalid_input("Missing or stale runtime declaration");
+    let plan = validate_declaration(entry, tag)?;
+    let data = serde_json::to_vec(&entry.description.as_ref().and_then(|d| d.runtime.as_ref()))
+        .map_err(|_| AppError::invalid_input("Invalid runtime declaration"))?;
     // All production callers hold SETTINGS_WRITE. Commit the historical record
     // before changing the active pointer, so a failed write can be retried.
     let saved = base.join("versions");
@@ -273,12 +324,22 @@ fn plan_for_at(base: &Path, c: &Catalog, extension_id: &str, version: &str) -> O
     if base.is_symlink() || base.join("versions").is_symlink() || record.is_symlink() {
         return None;
     }
-    let saved = fs::read(record).ok().and_then(|v| decode(&v, &c.tag).ok());
+    let saved = fs::read(record)
+        .ok()
+        .and_then(|v| historical_plan(&v, &c.tag).ok());
     saved
         .or_else(|| c.plugins.get(extension_id).cloned())
         .filter(|p| p.id == extension_id && p.version == version)
 }
 
+#[cfg(test)]
+fn legacy_fixture() -> Catalog {
+    Catalog {
+        tag: "runtime-v1.0.0".into(),
+        assets: Vec::new(),
+        plugins: BTreeMap::new(),
+    }
+}
 #[cfg(test)]
 pub(super) fn verify_history(
     base: &Path,
@@ -291,36 +352,39 @@ pub(super) fn verify_history(
     let first = &old.versions[0].version;
     let last = &new.versions[0].version;
     assert_ne!(first, last);
-    remember_at(base, old).unwrap();
-    let before = catalog_at(base).unwrap();
+    remember_at(base, old, "runtime-v1.0.0").unwrap();
+    let before = catalog_at(base, legacy_fixture()).unwrap();
     assert_eq!(before.plugins[id].version, *first);
     let baseline = plan_for_at(base, &before, id, first).unwrap();
     // A failure to record the next version must not replace the active plan.
     let blocked = base.join("versions").join(format!("{id}-{last}.json"));
     fs::create_dir(&blocked).unwrap();
-    assert!(remember_at(base, new).is_err());
-    assert_eq!(catalog_at(base).unwrap().plugins[id].version, *first);
+    assert!(remember_at(base, new, "runtime-v1.0.0").is_err());
+    assert_eq!(
+        catalog_at(base, legacy_fixture()).unwrap().plugins[id].version,
+        *first
+    );
     fs::rename(&blocked, base.join("blocked-write")).unwrap();
     let active = base.join(format!("{id}.json"));
     fs::rename(&active, base.join("original")).unwrap();
     fs::create_dir(&active).unwrap();
-    assert!(remember_at(base, new).is_err());
+    assert!(remember_at(base, new, "runtime-v1.0.0").is_err());
     assert!(!blocked.exists());
     fs::rename(&active, base.join("blocked-active")).unwrap();
     fs::rename(base.join("original"), &active).unwrap();
     let mut yanked = new.clone();
     yanked.versions[0].yanked = true;
-    assert!(remember_at(base, &yanked).is_err());
+    assert!(remember_at(base, &yanked, "runtime-v1.0.0").is_err());
     assert!(!blocked.exists());
     for _ in 0..2 {
-        remember_at(base, new).unwrap();
+        remember_at(base, new, "runtime-v1.0.0").unwrap();
     }
-    let after = catalog_at(base).unwrap();
+    let after = catalog_at(base, legacy_fixture()).unwrap();
     assert_eq!(after.plugins[id].version, *last);
     assert!(plan_for_at(base, &after, id, first).as_ref() == Some(&baseline));
     assert!(plan_for_at(base, &after, id, last).as_ref() == after.plugins.get(id));
     fs::write(&blocked, b"truncated").unwrap();
-    remember_at(base, new).unwrap();
+    remember_at(base, new, "runtime-v1.0.0").unwrap();
     assert_eq!(fs::read(&blocked).unwrap(), fs::read(&active).unwrap());
     let mut changed = new.clone();
     changed
@@ -332,8 +396,11 @@ pub(super) fn verify_history(
         .unwrap()
         .en
         .push('!');
-    assert!(remember_at(base, &changed).is_err());
-    assert_eq!(catalog_at(base).unwrap().plugins[id].version, *last);
+    assert!(remember_at(base, &changed, "runtime-v1.0.0").is_err());
+    assert_eq!(
+        catalog_at(base, legacy_fixture()).unwrap().plugins[id].version,
+        *last
+    );
     assert_eq!(fs::read_dir(base.join("versions")).unwrap().count(), 2);
     println!(
         "Runtime plans verified: {first} and {last}; failed write, retry and history reload passed"
@@ -430,6 +497,7 @@ fn probe(c: &Catalog, ids: &[String]) -> AppResult<()> {
     Ok(())
 }
 pub(super) async fn require(id: &str, version: &str) -> AppResult<()> {
+    super::center::ensure().await?;
     let c = catalog()?;
     let p = c
         .plugins
@@ -476,13 +544,8 @@ fn users(c: &Catalog, id: &str) -> AppResult<Vec<String>> {
     }
     Ok(used)
 }
-fn cache(a: &Asset) -> AppResult<PathBuf> {
-    Ok(root()?.with_file_name("runtime-cache").join(&a.file))
-}
 fn cached(a: &Asset) -> bool {
-    cache(a)
-        .and_then(|p| market::sha256_and_size(&p))
-        .is_ok_and(|(s, n)| s == a.sha && n == a.bytes)
+    super::center::cached(&a.sha)
 }
 fn status(c: &Catalog) -> AppResult<serde_json::Value> {
     let mut rows = Vec::new();
@@ -520,7 +583,27 @@ fn status(c: &Catalog) -> AppResult<serde_json::Value> {
     )
 }
 
-fn activate(c: &Catalog, a: &Asset) -> AppResult<()> {
+#[cfg(test)]
+pub(super) fn verify_archive(c: &Catalog, sha: &str, raw: &[u8], path: &Path) {
+    let a = c
+        .assets
+        .iter()
+        .find(|a| a.sha == sha)
+        .expect("unregistered runtime");
+    extraction::extract_reader(
+        std::io::Cursor::new(raw),
+        path,
+        &extraction::ExtractLimits {
+            max_entries: 16000,
+            max_entry_bytes: 192 * 1024 * 1024,
+            max_total_bytes: 512 * 1024 * 1024,
+        },
+        super::capacity::available,
+    )
+    .unwrap();
+    assert!(valid(a, path), "invalid runtime tree");
+}
+fn activate(c: &Catalog, a: &Asset, raw: &[u8]) -> AppResult<()> {
     let final_dir = directory(a)?;
     let parent = final_dir
         .parent()
@@ -530,14 +613,15 @@ fn activate(c: &Catalog, a: &Asset) -> AppResult<()> {
         return Err(AppError::invalid_input("Unsafe runtime root"));
     }
     let stage = parent.join(format!(".stage-{}", uuid::Uuid::new_v4()));
-    let extract_res = extraction::extract_extension_zip(
-        &cache(a)?,
+    let extract_res = extraction::extract_reader(
+        std::io::Cursor::new(raw),
         &stage,
         &extraction::ExtractLimits {
             max_entries: 16000,
             max_entry_bytes: 192 * 1024 * 1024,
             max_total_bytes: 512 * 1024 * 1024,
         },
+        super::capacity::available,
     );
     if let Err(err) = extract_res {
         let _ = fs::remove_dir_all(&stage);
@@ -588,89 +672,8 @@ fn progress(view: &tauri::Webview, a: &Asset, stage: &str, received: u64) {
     );
 }
 
-async fn download(app: &AppHandle, view: &tauri::Webview, tag: &str, a: &Asset) -> AppResult<()> {
-    let (_, token) = super::private_vault::resolve_active_market_credentials(app).await?;
-    let file = cache(a)?;
-    let cache_dir = root()?.with_file_name("runtime-cache");
-    fs::create_dir_all(&cache_dir)?;
-    super::capacity::require(super::capacity::available(&cache_dir)?, a.bytes)?;
-    let url=format!("https://github.com/kindred-plugin-market/kindred-runtime-market/releases/download/{tag}/{}",a.file);
-    let mut response = market::download_market_asset_response(
-        &url,
-        Duration::from_secs(900),
-        token.as_deref().map(String::as_str),
-    )
-    .await?;
-    if !response.status().is_success() {
-        return Err(AppError::new(
-            "RUNTIME_DOWNLOAD",
-            format!(
-                "{}: HTTP {}. Check runtime repository access.",
-                a.id,
-                response.status()
-            ),
-        ));
-    }
-    if let Some(length) = response.content_length() {
-        if length != a.bytes {
-            return Err(AppError::invalid_input("Runtime size limit"));
-        }
-    }
-    let part = file.with_extension(uuid::Uuid::new_v4().to_string());
-    let mut part_file = fs::File::create(&part)?;
-    let mut hasher = Sha256::new();
-    let mut received: u64 = 0;
-    let mut last = std::time::Instant::now();
-    progress(view, a, "download", 0);
-    let stream_res: AppResult<()> = async {
-        use std::io::Write as _;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| AppError::io("Runtime download interrupted"))?
-        {
-            received = received.saturating_add(chunk.len() as u64);
-            if received > a.bytes {
-                return Err(AppError::invalid_input("Runtime size limit"));
-            }
-            part_file.write_all(&chunk)?;
-            hasher.update(&chunk);
-            if last.elapsed() >= Duration::from_millis(100) || received == a.bytes {
-                progress(view, a, "download", received);
-                last = std::time::Instant::now();
-            }
-        }
-        Ok(())
-    }
-    .await;
-    drop(part_file);
-    if let Err(err) = stream_res {
-        let _ = fs::remove_file(&part);
-        return Err(err);
-    }
-    progress(view, a, "verify", received);
-    let actual_sha: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if received != a.bytes || actual_sha != a.sha {
-        let _ = fs::remove_file(&part);
-        return Err(AppError::invalid_input("Runtime SHA-256 mismatch"));
-    }
-    if file.exists() {
-        let bad = file.with_extension(format!("bad-{}", uuid::Uuid::new_v4()));
-        fs::rename(&file, &bad)?;
-        let _ = fs::remove_file(&bad);
-    }
-    if let Err(err) = fs::rename(&part, &file) {
-        let _ = fs::remove_file(&part);
-        return Err(err.into());
-    }
-    Ok(())
-}
 async fn install_asset(
-    app: &AppHandle,
+    _app: &AppHandle,
     view: &tauri::Webview,
     c: &Catalog,
     id: &str,
@@ -690,19 +693,20 @@ async fn install_asset(
         tool("python")?;
     }
     progress(view, a, "check", 0);
-    let check = a.clone();
-    let local = tokio::task::spawn_blocking(move || cached(&check))
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
-    if !local {
-        download(app, view, &c.tag, a).await?
+    fs::create_dir_all(root()?)?;
+    super::capacity::require(super::capacity::available(root()?)?, a.bytes)?;
+    progress(view, a, "download", 0);
+    let raw = super::center::bytes(&a.sha, "runtime", None).await?;
+    if raw.len() as u64 != a.bytes {
+        return Err(AppError::invalid_input("Runtime size mismatch"));
     }
+    progress(view, a, "verify", a.bytes);
     if !super::private_vault::is_unlocked() {
         return Err(AppError::forbidden_path("Bench locked"));
     }
     progress(view, a, "activate", a.bytes);
     let copy = a.clone();
-    tokio::task::spawn_blocking(move || activate(&catalog()?, &copy))
+    tokio::task::spawn_blocking(move || activate(&catalog()?, &copy, &raw))
         .await
         .map_err(|e| AppError::internal(e.to_string()))??;
     Ok(())
@@ -742,6 +746,7 @@ pub async fn ext_runtime_install(
         return Err(AppError::forbidden_path("Unlock Bench first"));
     }
     let _guard = super::mutation_guard()?;
+    super::center::ensure().await?;
     let c = catalog()?;
     let ext_dir = app
         .path()
@@ -797,6 +802,7 @@ pub async fn ext_runtime(
         return Err(AppError::forbidden_path("Unlock Bench first"));
     }
     let _guard = super::mutation_guard()?;
+    super::center::ensure().await?;
     let c = catalog()?;
     if ids.len() > c.assets.len() {
         return Err(AppError::invalid_input("Too many assets"));
@@ -838,7 +844,7 @@ pub async fn ext_runtime(
 
 #[test]
 fn runtime_rejects_damaged_declarations_and_invalid_lookup_keys() {
-    let catalog = assets().unwrap();
+    let catalog = legacy_fixture();
     for malformed in [
         b"truncated".as_slice(),
         br#"{"payload":"{}","signature":[]}"#,
@@ -846,6 +852,6 @@ fn runtime_rejects_damaged_declarations_and_invalid_lookup_keys() {
         assert!(decode(malformed, &catalog.tag).is_err());
     }
     let base = Path::new(".");
-    assert!(plan_for_at(base, catalog, "../plugin", "1.0.0").is_none());
-    assert!(plan_for_at(base, catalog, "plugin", "../version").is_none());
+    assert!(plan_for_at(base, &catalog, "../plugin", "1.0.0").is_none());
+    assert!(plan_for_at(base, &catalog, "plugin", "../version").is_none());
 }

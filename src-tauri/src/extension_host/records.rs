@@ -214,6 +214,36 @@ impl Receipt {
         Ok(record_path(root, &self.plugin_id)?.with_file_name("installation.json"))
     }
 
+    pub(super) fn legacy_official(&self) -> bool {
+        self.channel == "market"
+            && self.official
+            && self.signer.is_none()
+            && self.location_hash
+                == "a2c1aa67e2fa96e89886a92ed62175c2bdf217b7f23a9ac05c9bd999e527841c"
+    }
+
+    fn can_migrate(&self, previous: &Receipt) -> bool {
+        previous.legacy_official()
+            && self.channel == "encrypted-v2"
+            && self.plugin_id == previous.plugin_id
+            && self.location_hash == digest(super::registry::OFFICIAL_REGISTRY_URL)
+            && self.signer.as_deref() == Some(&digest(super::center::ROOT_KEY))
+            && semver_at_least(&self.version, &previous.version)
+            && !semver_at_least(&previous.version, &self.version)
+    }
+    pub(super) fn persist_reviewed<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        accepted: bool,
+    ) -> AppResult<()> {
+        if accepted && Self::read(app, &self.plugin_id)?.is_some_and(|p| self.can_migrate(&p)) {
+            let root = records_root(app)?;
+            self.validate(&self.plugin_id)?;
+            check_monotonic_at(&root, &self.plugin_id, &self.version)?;
+            return self.write_pair(&root, &self.path(&root)?);
+        }
+        self.persist(app)
+    }
     fn check_previous(&self, previous: &Receipt) -> AppResult<()> {
         if self.plugin_id != previous.plugin_id
             || self.source_id != previous.source_id
@@ -292,6 +322,9 @@ impl Receipt {
 
     pub fn needs_claim<R: Runtime>(&self, app: &AppHandle<R>, installed: bool) -> AppResult<bool> {
         if let Some(previous) = Self::read(app, &self.plugin_id)? {
+            if self.can_migrate(&previous) {
+                return Ok(true);
+            }
             self.check_previous(&previous)?;
             Ok(false)
         } else {
@@ -380,6 +413,34 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp root");
         dir
+    }
+
+    #[test]
+    fn only_pinned_newer_channel_may_migrate_an_official_receipt() {
+        let previous = Receipt {
+            source_id: uuid::Uuid::new_v4().to_string(),
+            location_hash: "a2c1aa67e2fa96e89886a92ed62175c2bdf217b7f23a9ac05c9bd999e527841c"
+                .into(),
+            manifest_hash: Some(digest("manifest")),
+            official: true,
+            plugin_id: "example".into(),
+            version: "1.0.0".into(),
+            sha256: digest("package"),
+            signer: None,
+            channel: "market".into(),
+        };
+        let mut next = Receipt {
+            channel: "encrypted-v2".into(),
+            official: false,
+            signer: Some(digest(super::super::center::ROOT_KEY)),
+            location_hash: digest(super::super::registry::OFFICIAL_REGISTRY_URL),
+            ..previous.clone()
+        };
+        assert!(!next.can_migrate(&previous));
+        next.version = "1.0.1".into();
+        assert!(next.can_migrate(&previous));
+        next.signer = Some(digest("other"));
+        assert!(!next.can_migrate(&previous));
     }
 
     #[test]

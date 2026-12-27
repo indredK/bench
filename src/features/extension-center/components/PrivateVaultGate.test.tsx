@@ -42,16 +42,15 @@ it("requires destructive confirmation before clearing credentials and keeps them
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
   expect(save).toHaveBeenCalledTimes(2)
 
-  fireEvent.change(screen.getByLabelText("extensionCenter.vault.tokenLabel"), {
-    target: { value: "organization" },
-  })
+  expect(
+    (screen.getByLabelText("extensionCenter.vault.tokenLabel") as HTMLInputElement).disabled,
+  ).toBe(true)
   fireEvent.change(screen.getByLabelText("extensionCenter.vault.updateTokenLabel"), {
     target: { value: "personal" },
   })
   fireEvent.click(screen.getByText("extensionCenter.vault.saveSettings"))
   expect(save).toHaveBeenLastCalledWith({
     registryUrl: "",
-    token: "organization",
     updateToken: "personal",
   })
   await waitFor(() => expect(close).toHaveBeenCalledWith(false))
@@ -96,7 +95,7 @@ it("shows full registry paths, source health metadata, and survives malformed UR
   expect(
     screen.getByText("https://example.com/two/registry.json").parentElement?.textContent,
   ).not.toContain("✓")
-  expect(screen.getByText("https://example.com/private/registry.json")).toBeTruthy()
+  expect(screen.queryByText("https://example.com/private/registry.json")).toBeNull()
   expect(screen.getByText("://malformed-url")).toBeTruthy()
   expect(screen.getByText("extensionCenter.vault.adapter.privateHttps")).toBeTruthy()
   expect(screen.getByText("extensionCenter.vault.sourceTrustAnchor")).toBeTruthy()

@@ -1534,7 +1534,7 @@ mod fingerprint_tests {
     fn bounds_and_cleans_untrusted_service_metadata() {
         let xml = format!(
             "<nmaprun><host><ports><port protocol=\"tcp\" portid=\"8080\"><state state=\"open\"/><service name=\"http\" product=\"{}\"/></port></ports></host></nmaprun>",
-            format!("{}\nEXTRA", "x".repeat(150))
+            format_args!("{}\nEXTRA", "x".repeat(150))
         );
         let (_, _, fingerprint) = parse_nmap_fingerprint_xml(&xml).expect("parse bounded fields");
         let product = fingerprint.services[0].product.as_deref().unwrap();

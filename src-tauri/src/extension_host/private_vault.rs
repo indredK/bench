@@ -56,11 +56,13 @@ pub enum SourceAdapterKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SourceCredentialPolicy {
     Anonymous,
-    OfficialMarketPat,
     PerSourceKeyring,
 }
 
 pub(crate) fn infer_adapter_kind(kind: RegistrySource, location: &str) -> SourceAdapterKind {
+    if location == registry::OFFICIAL_REGISTRY_URL && kind != RegistrySource::Custom {
+        return SourceAdapterKind::PublicEncrypted;
+    }
     match kind {
         RegistrySource::Default => SourceAdapterKind::OfficialPublic,
         RegistrySource::Private => SourceAdapterKind::PrivateHttps,
@@ -95,7 +97,7 @@ pub(crate) fn credential_policy(
         | SourceAdapterKind::PublicEncrypted
         | SourceAdapterKind::LocalDev => SourceCredentialPolicy::Anonymous,
         SourceAdapterKind::PrivateHttps => match kind {
-            RegistrySource::Private => SourceCredentialPolicy::OfficialMarketPat,
+            RegistrySource::Private => SourceCredentialPolicy::Anonymous,
             RegistrySource::Custom => SourceCredentialPolicy::PerSourceKeyring,
             RegistrySource::Default => SourceCredentialPolicy::Anonymous,
         },
@@ -132,10 +134,7 @@ impl PrivateVaultConfig {
     fn active_url(&self) -> AppResult<Option<String>> {
         match self.source() {
             RegistrySource::Default => Ok(None),
-            RegistrySource::Private => Ok(Some(format!(
-                "{}main",
-                registry::OFFICIAL_PRIVATE_REGISTRY_PREFIX
-            ))),
+            RegistrySource::Private => Ok(Some(registry::OFFICIAL_REGISTRY_URL.to_owned())),
             RegistrySource::Custom => self
                 .registry_url
                 .clone()
@@ -335,7 +334,9 @@ impl SourceRecord {
             location: self.location.clone(),
             enabled: self.enabled,
             trust_anchor_ref: self.trust_anchor_ref.clone(),
-            has_credential: self.credential_ref.is_some(),
+            has_credential: credential_policy(self.kind, self.resolved_adapter())
+                != SourceCredentialPolicy::Anonymous
+                && self.credential_ref.is_some(),
             last_success_revision: self.last_success_revision.clone(),
             last_error: self.last_error.clone(),
         }
@@ -405,18 +406,16 @@ fn reconcile_sources(cfg: &mut PrivateVaultConfig) -> AppResult<bool> {
             }
         }
     }
+    if cfg.source() == RegistrySource::Private {
+        cfg.registry_source = Some(RegistrySource::Default);
+        changed = true;
+    }
     let kind = cfg.source();
     let selected = cfg.active_url()?;
-    let mut locations = vec![
-        (
-            RegistrySource::Default,
-            registry::OFFICIAL_REGISTRY_URL.to_owned(),
-        ),
-        (
-            RegistrySource::Private,
-            format!("{}main", registry::OFFICIAL_PRIVATE_REGISTRY_PREFIX),
-        ),
-    ];
+    let mut locations = vec![(
+        RegistrySource::Default,
+        registry::OFFICIAL_REGISTRY_URL.to_owned(),
+    )];
     for url in cfg.registry_url.iter().chain(&cfg.registry_urls) {
         let item = (RegistrySource::Custom, url.clone());
         if !locations.contains(&item) {
@@ -498,6 +497,7 @@ static CACHE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 static SOURCE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn invalidate_market(keep_snapshots: bool) {
+    super::center::clear();
     if let Ok(mut probe) = PROBE.lock() {
         probe.reset();
     }
@@ -713,24 +713,6 @@ fn source_pat_entry(app_identifier: &str, source_id: &str) -> AppResult<keyring:
     .map_err(|_| AppError::internal("Unable to access secure source credential storage."))
 }
 
-async fn read_source_token(
-    app_identifier: String,
-    source_id: String,
-) -> AppResult<Option<Zeroizing<String>>> {
-    tokio::task::spawn_blocking(move || {
-        let entry = source_pat_entry(&app_identifier, &source_id)?;
-        match entry.get_password() {
-            Ok(token) => Ok(Some(Zeroizing::new(token))),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => Err(AppError::internal(
-                "Unable to access secure source credential storage.",
-            )),
-        }
-    })
-    .await
-    .map_err(|_| AppError::task_failed("Secure source credential task failed."))?
-}
-
 async fn clear_source_token(app_identifier: String, source_id: String) -> AppResult<()> {
     tokio::task::spawn_blocking(move || {
         let entry = source_pat_entry(&app_identifier, &source_id)?;
@@ -822,50 +804,6 @@ pub fn is_unlocked() -> bool {
         .unwrap_or(false)
 }
 
-/// 已解锁时返回 `(Option<custom_registry_url>, Option<github_pat>)`；未解锁返回 `(None, None)`。
-/// 严格按来源适配器策略隔离凭据：官方公开、公开加密与本地开发源绝不携带任何 PAT。
-pub async fn resolve_active_market_credentials<R: Runtime>(
-    app: &AppHandle<R>,
-) -> AppResult<(Option<String>, Option<Zeroizing<String>>)> {
-    if !is_unlocked() {
-        return Ok((None, None));
-    }
-    let cfg = load_or_init_config(app)?;
-    let url = cfg.active_url()?;
-    let active_row = cfg
-        .source_catalog
-        .as_ref()
-        .and_then(|c| c.records.iter().find(|r| r.enabled));
-    let policy = active_row
-        .map(|row| credential_policy(row.kind, row.resolved_adapter()))
-        .unwrap_or(SourceCredentialPolicy::Anonymous);
-    let token = match policy {
-        SourceCredentialPolicy::Anonymous => None,
-        SourceCredentialPolicy::OfficialMarketPat => {
-            read_saved_github_pat(app).await.unwrap_or_default()
-        }
-        SourceCredentialPolicy::PerSourceKeyring => match active_row {
-            Some(row) if row.credential_ref.is_some() => {
-                read_source_token(app.config().identifier.clone(), row.source_id.clone())
-                    .await
-                    .unwrap_or_default()
-            }
-            _ => None,
-        },
-    };
-    Ok((url, token))
-}
-
-/// 读取系统钥匙串中已保存的 GitHub PAT（组织市场专用）。
-pub async fn read_saved_github_pat<R: Runtime>(
-    app: &AppHandle<R>,
-) -> AppResult<Option<Zeroizing<String>>> {
-    let app_id = app.config().identifier.clone();
-    tokio::task::spawn_blocking(move || read_pat_blocking(&app_id))
-        .await
-        .map_err(|_| AppError::task_failed("Secure token storage task failed."))?
-}
-
 fn update_service<R: Runtime>(app: &AppHandle<R>) -> String {
     format!("{}.app-updates", app.config().identifier)
 }
@@ -916,8 +854,7 @@ async fn build_status<R: Runtime>(
         } else {
             None
         },
-        private_registry: unlocked
-            .then(|| format!("{}main", registry::OFFICIAL_PRIVATE_REGISTRY_PREFIX)),
+        private_registry: None,
         registry_source: if unlocked {
             cfg.source()
         } else {
@@ -1011,13 +948,13 @@ pub async fn ext_private_vault_unlock(
 pub async fn ext_private_vault_lock(app: AppHandle) -> AppResult<PrivateVaultStatus> {
     let _writer = SETTINGS_WRITE.lock().await;
     super::sidecar::stop_all_services();
-    invalidate_market(false);
     {
         let mut state = runtime_state()
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.unlocked = false;
     }
+    invalidate_market(false);
     let cfg = load_or_init_config(&app)?;
     build_status(&app, &cfg).await
 }
@@ -1531,7 +1468,7 @@ mod tests {
             .active_url()
             .unwrap()
             .unwrap()
-            .ends_with("/plugin-market-private/main"));
+            .ends_with("/bench-registry-encrypted/main"));
         cfg.registry_source = Some(RegistrySource::Default);
         assert_eq!(cfg.active_url().unwrap(), None);
         cfg.registry_source = Some(RegistrySource::Custom);
@@ -1612,7 +1549,14 @@ mod tests {
         cfg.registry_urls = vec![url.clone(), "https://other.example.org".into()];
         cfg.registry_source = Some(RegistrySource::Custom);
         reconcile_sources(&mut cfg).unwrap();
-        let id = cfg.source_catalog.as_ref().unwrap().records[2]
+        let id = cfg
+            .source_catalog
+            .as_ref()
+            .unwrap()
+            .records
+            .iter()
+            .find(|r| r.location == url)
+            .unwrap()
             .source_id
             .clone();
         let current = SourceRemoval {
@@ -1639,12 +1583,24 @@ mod tests {
         assert!(!reconcile_sources(&mut cfg).unwrap());
         cfg.registry_url = Some(url);
         reconcile_sources(&mut cfg).unwrap();
-        assert_eq!(cfg.source_catalog.unwrap().records[2].source_id, id);
+        assert_eq!(
+            cfg.source_catalog
+                .unwrap()
+                .records
+                .iter()
+                .find(|r| r.kind == RegistrySource::Custom
+                    && r.location == "https://example.org/catalog")
+                .unwrap()
+                .source_id,
+            id
+        );
     }
 
     #[test]
     fn refresh_metadata_survives_restart_without_rewrites_or_foreign_errors() {
         let mut cfg = migrate_config(None, |_| Ok(())).unwrap();
+        cfg.registry_urls.push("https://example.org/other".into());
+        reconcile_sources(&mut cfg).unwrap();
         let rows = &cfg.source_catalog.as_ref().unwrap().records;
         let current = MarketSource {
             id: rows[0].source_id.clone(),
@@ -1698,13 +1654,17 @@ mod tests {
             assert_eq!(serde_json::to_vec(&second).unwrap(), encoded);
             assert_eq!(second.registry_urls, vec!["https://example.org/catalog"]);
             let rows = second.source_catalog.unwrap().records;
-            assert_eq!(rows.len(), 3);
+            assert_eq!(rows.len(), 2);
             assert_eq!(
                 rows.iter()
                     .filter(|r| r.enabled)
                     .map(|r| r.kind)
                     .collect::<Vec<_>>(),
-                vec![kind]
+                vec![if kind == RegistrySource::Private {
+                    RegistrySource::Default
+                } else {
+                    kind
+                }]
             );
         }
     }
@@ -1782,7 +1742,7 @@ mod tests {
         );
         assert_eq!(
             credential_policy(RegistrySource::Private, SourceAdapterKind::PrivateHttps),
-            SourceCredentialPolicy::OfficialMarketPat
+            SourceCredentialPolicy::Anonymous
         );
         assert_eq!(
             credential_policy(RegistrySource::Custom, SourceAdapterKind::PrivateHttps),

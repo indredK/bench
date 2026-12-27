@@ -20,6 +20,7 @@ pub mod assets;
 pub mod audit;
 pub mod bundle;
 mod capacity;
+pub(crate) mod center;
 pub mod commands;
 pub mod dev_and_packs;
 pub mod encrypted_v2;

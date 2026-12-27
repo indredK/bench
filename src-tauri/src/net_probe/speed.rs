@@ -235,6 +235,19 @@ pub async fn run_speed_test<R: Runtime>(
     })
 }
 
+fn emit_sample<R: Runtime>(app: Option<&AppHandle<R>>, phase: &str, value: f64, detail: &str) {
+    if let Some(app) = app {
+        let _ = app.emit(
+            SPEED_SAMPLE_EVENT,
+            &SpeedSampleEvent {
+                phase: phase.into(),
+                value,
+                detail: detail.into(),
+            },
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,18 +279,5 @@ mod tests {
 
         assert!(result.is_none());
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
-    }
-}
-
-fn emit_sample<R: Runtime>(app: Option<&AppHandle<R>>, phase: &str, value: f64, detail: &str) {
-    if let Some(app) = app {
-        let _ = app.emit(
-            SPEED_SAMPLE_EVENT,
-            &SpeedSampleEvent {
-                phase: phase.into(),
-                value,
-                detail: detail.into(),
-            },
-        );
     }
 }

@@ -4,8 +4,7 @@ Flutter 工程独立运行，首批提供视频下载、本地转写、照片筛
 
 ## 插件目录
 
-- 在 Bench 根目录执行 `pnpm run extensions:local`，从相邻市场与独立仓收集已构建的插件，同时生成 assets/catalog.json。桌面开发包只对信任的本地源码使用这个入口。
-- 启动和刷新读取 kindred-plugin-market/plugin-market 的 main/mobile.json。读取失败时优先使用上次成功的目录，其次使用安装包内目录。有效空目录会清空已下架的卡片。离线期间无法获知新下架信息。
+- 仅使用随应用发布的 assets/catalog.json。移动端未持有桌面设备密钥，刷新只重读内置目录。
 - 目录只提供 ID、双语名称、版本与 capability。版本对应市场声明。可用能力有 media.download、media.transcribe、photos.review。遇到陌生能力直接忽略，不加载外部代码。增加全新原生能力需要升级应用。
 
 ## 本机功能与边界
