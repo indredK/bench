@@ -61,6 +61,16 @@ pub struct MarketListing {
     pub extensions: Vec<MarketExtensionDto>,
     /// 本次拉取时命中吊销并已强制禁用的已装插件（UI 显著警示）。
     pub revoked_hits: Vec<RevokedHitDto>,
+    /// 本次列表是否来自本地离线缓存兜底（只读降级态）。
+    pub from_cache: bool,
+    /// 离线缓存快照的抓取时间戳（Unix 秒）；在线实时拉取时为 `None`。
+    pub cached_at_unix: Option<i64>,
+    /// 离线缓存快照是否超过新鲜度阈值（>15 分钟）。
+    pub cache_stale: bool,
+    /// 触发离线兜底的原始网络/服务端错误码，供 UI 清晰区分离线降级与正常在线。
+    pub offline_error_code: Option<String>,
+    /// 尚未被用户查看的新上线插件 ID（跨重启持久化，仅公开源可用）。
+    pub unread_plugin_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -407,7 +417,13 @@ async fn market_request(
         let response = tokio::time::timeout_at(deadline, request.send())
             .await
             .map_err(|_| market_timeout_error())?
-            .map_err(|error| AppError::internal(format!("market request failed: {error}")))?;
+            .map_err(|error| {
+                if error.is_timeout() {
+                    market_timeout_error()
+                } else {
+                    AppError::new("MARKET_INDEX_HTTP", "Market request failed")
+                }
+            })?;
         if response.status() == reqwest::StatusCode::NOT_MODIFIED {
             if redirect_count != 0 || etag.is_none() {
                 return Err(AppError::invalid_input("Unexpected conditional response"));
@@ -599,16 +615,15 @@ fn check_public_status(status: reqwest::StatusCode) -> AppResult<()> {
             "MARKET_INDEX_PRIVATE",
             "Anonymous access denied",
         )),
-        _ => Err(AppError::new("MARKET_INDEX_HTTP", "Cannot read catalog")),
+        408 | 429 | 500..=599 => Err(AppError::new("MARKET_INDEX_HTTP", "Cannot read catalog")),
+        _ => Err(AppError::invalid_input("Unexpected catalog response")),
     }
 }
 
 async fn read_catalog(response: reqwest::Response) -> AppResult<ValidatedCatalog> {
-    if !response.status().is_success() {
-        return Err(AppError::internal(format!(
-            "fetch registry: HTTP {}",
-            response.status()
-        )));
+    check_public_status(response.status())?;
+    if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+        return Err(AppError::invalid_input("Missing conditional catalog"));
     }
     if response
         .content_length()
@@ -624,7 +639,7 @@ async fn read_catalog(response: reqwest::Response) -> AppResult<ValidatedCatalog
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|error| AppError::internal(format!("read registry body: {error}")))?
+        .map_err(|_| AppError::new("MARKET_INDEX_HTTP", "Catalog transfer interrupted"))?
     {
         append_registry_chunk(&mut body, &chunk, MAX_REGISTRY_BYTES)?;
     }
@@ -735,7 +750,60 @@ fn may_apply_revocation(source: &MarketSource, bound: bool) -> bool {
     bound || (source.builtin && source.base == registry::OFFICIAL_REGISTRY_URL)
 }
 
-/// 浏览 market：拉目录 + 吊销强制禁用 + 与已装版本比对。
+/// Only transient transport/timeout/HTTP errors may fall back to a persisted public
+/// offline snapshot; auth, vault-lock, config, and source-change errors remain fatal.
+fn is_offline_cache_fallback_eligible(code: &str) -> bool {
+    matches!(code, "EXTENSION_MARKET_TIMEOUT" | "MARKET_INDEX_HTTP")
+}
+
+/// 标记市场新插件已读（跨重启持久化；仅宿主主窗口可调用）。
+#[tauri::command]
+pub async fn ext_market_mark_seen(
+    app: AppHandle,
+    webview: tauri::Webview,
+    plugin_ids: Vec<String>,
+) -> AppResult<()> {
+    if webview.label() != "main" {
+        return Err(AppError::forbidden_path(
+            "ext_market_mark_seen is only available to the host main window",
+        ));
+    }
+    if !super::private_vault::is_unlocked() {
+        return Err(AppError::new(
+            "VAULT_LOCKED",
+            "Unlock the extension center first.",
+        ));
+    }
+    if plugin_ids.len() > 200 {
+        return Err(AppError::invalid_input("Too many plugin IDs to mark seen"));
+    }
+    for id in &plugin_ids {
+        if !super::manifest::is_valid_extension_id(id) {
+            return Err(AppError::invalid_input(format!(
+                "invalid extension id `{id}`"
+            )));
+        }
+    }
+    if plugin_ids.is_empty() {
+        return Ok(());
+    }
+    let _settings = SETTINGS_WRITE.lock().await;
+    let source = current_source(&app)?;
+    let location = records::digest(&source.base);
+    let cache_root = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::internal(format!("resolve app data dir failed: {e}")))?
+        .join(CACHE_DIR_NAME);
+    tokio::task::spawn_blocking(move || {
+        offline_cache::mark_seen(&cache_root, &source.id, &location, &plugin_ids)
+    })
+    .await
+    .map_err(|e| AppError::task_failed(format!("ext_market_mark_seen task failed: {e}")))??;
+    Ok(())
+}
+
+/// 浏览 market：拉目录 + 吊销强制禁用 + 与已装版本比对（离线时自动降级到经校验的公开缓存快照）。
 #[tauri::command]
 pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
     let (expected, cell) = {
@@ -752,53 +820,130 @@ pub async fn ext_market_list(app: AppHandle) -> AppResult<MarketListing> {
     result.clone()
 }
 
+fn load_offline_fallback(
+    cache_root: &Path,
+    source: &MarketSource,
+    location: &str,
+    now_unix: i64,
+) -> Option<(RegistryDoc, i64, bool, Vec<String>)> {
+    if source.builtin
+        && source
+            .base
+            .starts_with(registry::OFFICIAL_PRIVATE_REGISTRY_PREFIX)
+    {
+        return None;
+    }
+    let snapshot = offline_cache::load_snapshot(cache_root, &source.id, location)
+        .ok()
+        .flatten()?;
+    let doc: RegistryDoc = serde_json::from_str(&snapshot.raw_json).ok()?;
+    registry::validate_registry_doc(&doc).ok()?;
+    let stale = offline_cache::is_stale(&snapshot, now_unix);
+    let unread = offline_cache::unread_plugin_ids(
+        &snapshot.seen_plugin_ids,
+        doc.extensions.iter().map(|e| e.id.as_str()),
+    );
+    Some((doc, snapshot.fetched_at_unix, stale, unread))
+}
+
 async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<MarketListing> {
     let fetched = fetch_registry(&app).await;
     let _settings = SETTINGS_WRITE.lock().await;
     expected.check(&current_source(&app)?)?;
+    let location = records::digest(&expected.base);
+    let now_unix = chrono::Utc::now().timestamp();
+    let cache_root_opt = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join(CACHE_DIR_NAME));
+
     let (
-        ValidatedCatalog {
-            mut doc,
-            revision,
-            raw_json,
-        },
+        mut doc,
         source,
-        token,
+        refresh_record_failed,
+        from_cache,
+        cached_at_unix,
+        cache_stale,
+        offline_error_code,
+        unread_plugin_ids,
     ) = match fetched {
-        Ok(value) => value,
+        Ok((
+            ValidatedCatalog {
+                doc,
+                revision,
+                raw_json,
+            },
+            source,
+            token,
+        )) => {
+            expected.check(&source)?;
+            let refresh_record_failed =
+                super::private_vault::record_refresh(&app, expected, Ok(&revision)).is_err();
+            // Persist plaintext offline catalog snapshots only for unauthenticated public sources;
+            // authenticated private metadata stays volatile in memory.
+            let mut unread = Vec::new();
+            if token.is_none() {
+                if let (Some(raw), Some(cache_root)) =
+                    (raw_json.as_deref(), cache_root_opt.as_deref())
+                {
+                    let current_ids: Vec<&str> =
+                        doc.extensions.iter().map(|e| e.id.as_str()).collect();
+                    if let Ok(saved) = offline_cache::save_snapshot(
+                        cache_root,
+                        &source.id,
+                        &location,
+                        &revision,
+                        now_unix,
+                        raw,
+                        &current_ids,
+                    ) {
+                        unread = offline_cache::unread_plugin_ids(
+                            &saved.seen_plugin_ids,
+                            current_ids.iter().copied(),
+                        );
+                    }
+                }
+            }
+            (
+                doc,
+                source,
+                refresh_record_failed,
+                false,
+                None,
+                false,
+                None,
+                unread,
+            )
+        }
         Err(error) => {
             let _ = super::private_vault::record_refresh(&app, expected, Err(&error.code));
-            return Err(error);
-        }
-    };
-    expected.check(&source)?;
-    let refresh_record_failed =
-        super::private_vault::record_refresh(&app, expected, Ok(&revision)).is_err();
-    let location = records::digest(&source.base);
-    // Persist plaintext offline catalog snapshots only for unauthenticated public sources;
-    // authenticated private metadata stays volatile in memory.
-    if token.is_none() {
-        if let (Some(raw), Ok(cache_root)) = (
-            raw_json.as_deref(),
-            app.path().app_data_dir().map(|d| d.join(CACHE_DIR_NAME)),
-        ) {
-            let now_unix = chrono::Utc::now().timestamp();
-            if let Ok(saved) = offline_cache::save_snapshot(
-                &cache_root,
-                &source.id,
-                &location,
-                &revision,
-                now_unix,
-                raw,
-            ) {
-                let _ = offline_cache::is_stale(&saved, now_unix);
-                let _ = offline_cache::unread_plugin_ids(
-                    &saved.seen_plugin_ids,
-                    doc.extensions.iter().map(|e| e.id.as_str()),
-                );
+            if is_offline_cache_fallback_eligible(&error.code) {
+                if let Some(cache_root) = cache_root_opt.as_deref() {
+                    if let Some((cached_doc, fetched_at, stale, unread)) =
+                        load_offline_fallback(cache_root, expected, &location, now_unix)
+                    {
+                        (
+                            cached_doc,
+                            expected.clone(),
+                            false,
+                            true,
+                            Some(fetched_at),
+                            stale,
+                            Some(error.code),
+                            unread,
+                        )
+                    } else {
+                        return Err(error);
+                    }
+                } else {
+                    return Err(error);
+                }
+            } else {
+                return Err(error);
             }
         }
-    }
+    };
     let _activation = super::activation::guard()?;
     let installed = ext_list_installed(app.clone())?;
     let mut excluded = std::collections::HashSet::new();
@@ -816,7 +961,7 @@ async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<Mar
     doc.extensions.retain(|entry| !excluded.contains(&entry.id));
     doc.revoked.retain(|entry| !excluded.contains(&entry.id));
     let missing_verification_key = missing_key(&source);
-    // 吊销通道（spec §5.3）：强制禁用 + 警示信息回传。
+    // 吊销通道（spec §5.3）：在线拉取时强制禁用 + 警示信息回传；离线缓存只读不触发写副作用。
     let mut revoked_hits = Vec::new();
     let mut revoke_failure = None;
     for summary in &installed {
@@ -825,19 +970,21 @@ async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<Mar
             continue;
         }
         if let Some(reason) = registry::revoke_hit(&doc, &summary.id, &summary.version) {
-            if let Some(dir) = installed_extension_dir(&app, &summary.id) {
-                let disabled = super::activation::revoke(&dir);
-                let stopped = super::commands::stop_extension(&app, &summary.id);
-                if let Err(error) = disabled.and(stopped) {
-                    revoke_failure.get_or_insert(error);
-                } else if !summary.revoked {
-                    audit::record(
-                        &app,
-                        AuditEvent::RevokeHit,
-                        &summary.id,
-                        Some(&summary.version),
-                        Some(&reason),
-                    );
+            if !from_cache {
+                if let Some(dir) = installed_extension_dir(&app, &summary.id) {
+                    let disabled = super::activation::revoke(&dir);
+                    let stopped = super::commands::stop_extension(&app, &summary.id);
+                    if let Err(error) = disabled.and(stopped) {
+                        revoke_failure.get_or_insert(error);
+                    } else if !summary.revoked {
+                        audit::record(
+                            &app,
+                            AuditEvent::RevokeHit,
+                            &summary.id,
+                            Some(&summary.version),
+                            Some(&reason),
+                        );
+                    }
                 }
             }
             revoked_hits.push(RevokedHitDto {
@@ -871,7 +1018,7 @@ async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<Mar
                 !missing_verification_key
                     && registry::revoke_hit(&doc, &entry.id, &notice.version).is_none()
                     && runtime_notice(entry, &notice.version).is_some()
-                    && super::runtime::remember(entry).is_ok()
+                    && (from_cache || super::runtime::remember(entry).is_ok())
             })
             .map(|notice| notice.version.as_str());
         let installed_version = installed_by_id.get(&entry.id).map(|s| s.version.clone());
@@ -925,12 +1072,22 @@ async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<Mar
         });
     }
 
+    let unread_plugin_ids: Vec<String> = unread_plugin_ids
+        .into_iter()
+        .filter(|id| !excluded.contains(id))
+        .collect();
+
     Ok(MarketListing {
         refresh_record_failed,
         missing_verification_key,
         updated_at: doc.updated_at.clone(),
         extensions,
         revoked_hits,
+        from_cache,
+        cached_at_unix,
+        cache_stale,
+        offline_error_code,
+        unread_plugin_ids,
     })
 }
 
@@ -1751,7 +1908,99 @@ mod tests {
   "signature": "untrusted comment: bench test sig\nRUQBAgMEBQYHCEBrRau//nbRO+afsKe966zXO5HvL25WTHSyPlEDVa9Xh2sPHyu0JPVvKeOG7jwpaSFImZHcUbJ8aRSauSXTvAo=\ntrusted comment: fake-ext@1.0.0\nIMRjs1pxhOrlYHZUrCJk+Ou6htk77gEwX66NzVZvR2RpyPQ/9VI8QCJ/8bET4l9qOprMMfeW2xDOHmI+9hCbCg==\n"
 }"#;
 
-    /// Opt-in cross-repository check. The caller supplies a fresh, isolated staging directory.
+    #[test]
+    fn offline_cache_fallback_eligibility_and_snapshot_loading() {
+        // Transient network / timeout / HTTP errors allow offline snapshot fallback.
+        for code in ["EXTENSION_MARKET_TIMEOUT", "MARKET_INDEX_HTTP"] {
+            assert!(
+                is_offline_cache_fallback_eligible(code),
+                "`{code}` should allow offline fallback"
+            );
+        }
+        // Auth, vault lock, config, private-index, and source-change errors MUST NOT fall back.
+        for code in [
+            "INTERNAL",
+            "MARKET_INDEX_MISSING",
+            "INVALID_INPUT",
+            "FORBIDDEN_PATH",
+            "EXTENSION_REGISTRY_TOO_LARGE",
+            "MARKET_REDIRECT",
+            "VAULT_LOCKED",
+            "VAULT_CONFIG_INVALID",
+            "MARKET_SOURCE_CHANGED",
+            "MARKET_INDEX_PRIVATE",
+            "MARKET_AUTH_REQUIRED",
+            "MARKET_AUTH_INVALID",
+            "MARKET_AUTH_DENIED",
+            "MARKET_AUTH_NOT_FOUND",
+        ] {
+            assert!(
+                !is_offline_cache_fallback_eligible(code),
+                "`{code}` must NOT fall back to offline cache"
+            );
+        }
+
+        let cache_root = temp_root("offline-fallback");
+        let public_source = MarketSource {
+            id: "public-src".into(),
+            builtin: true,
+            base: registry::OFFICIAL_REGISTRY_URL.into(),
+            generation: 1,
+        };
+        let location = records::digest(&public_source.base);
+        let raw_v1 = r#"{
+            "schemaVersion": 1,
+            "updatedAt": "2026-09-08T00:00:00Z",
+            "extensions": [{
+                "id": "demo-ext",
+                "display": { "en": "Demo" },
+                "versions": [{
+                    "version": "1.0.0",
+                    "engines": { "bench": "*" },
+                    "downloadUrl": "https://cdn.example.com/demo-1.0.0.zip",
+                    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                    "size": 100
+                }]
+            }]
+        }"#;
+        let rev1 = records::digest(raw_v1);
+        offline_cache::save_snapshot(
+            &cache_root,
+            &public_source.id,
+            &location,
+            &rev1,
+            1_700_000_000,
+            raw_v1,
+            &["demo-ext"],
+        )
+        .unwrap();
+
+        let (doc, fetched_at, stale, unread) =
+            load_offline_fallback(&cache_root, &public_source, &location, 1_700_000_060)
+                .expect("public fallback loads");
+        assert_eq!(doc.extensions.len(), 1);
+        assert_eq!(fetched_at, 1_700_000_000);
+        assert!(!stale);
+        assert!(unread.is_empty());
+
+        let (_, _, stale_later, _) =
+            load_offline_fallback(&cache_root, &public_source, &location, 1_700_002_000)
+                .expect("stale snapshot still loads read-only");
+        assert!(stale_later);
+
+        // Builtin private source MUST NEVER use offline fallback.
+        let private_source = MarketSource {
+            id: "public-src".into(),
+            builtin: true,
+            base: format!("{}main", registry::OFFICIAL_PRIVATE_REGISTRY_PREFIX),
+            generation: 1,
+        };
+        assert!(
+            load_offline_fallback(&cache_root, &private_source, &location, 1_700_000_060).is_none()
+        );
+        let _ = fs::remove_dir_all(&cache_root);
+    }
+
     #[test]
     fn custom_alias_cannot_claim_official_status_or_disable_legacy_installations() {
         let mut source = MarketSource {

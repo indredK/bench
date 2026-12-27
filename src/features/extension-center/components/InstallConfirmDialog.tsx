@@ -9,8 +9,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { groupAclCommands } from "@/features/extension-center/lib/acl-groups"
 import type { MarketInstallPreview } from "@/lib/tauri/types/extension-center"
+import { cn } from "@/lib/utils"
 import { selectMetadata, useResolvedLocale } from "../lib/metadata"
 
 /**
@@ -180,18 +183,38 @@ export function InstallConfirmDialog({
                   {t("extensionCenter.market.noPermissions")}
                 </p>
               ) : (
-                <ul className="bg-muted/30 max-h-40 space-y-1 overflow-auto rounded border p-2">
-                  {preview.aclCommands.map((command) => (
-                    <li key={command} className="font-mono text-xs break-all">
-                      {command}
-                      {preview.addedCommands?.includes(command) && (
-                        <strong className="ml-2 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 font-sans text-[11px] text-amber-900 dark:text-amber-200">
-                          {t("extensionCenter.market.addedPermission")}
-                        </strong>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {groupAclCommands(preview.aclCommands, preview.addedCommands).map((group) => (
+                      <Badge
+                        key={group.key}
+                        variant="secondary"
+                        className={cn(
+                          "gap-1 text-xs",
+                          group.addedCommands.length > 0 &&
+                            "border border-amber-500/40 bg-amber-500/15 text-amber-900 dark:text-amber-200",
+                        )}
+                      >
+                        <span>{t(`extensionCenter.aclGroups.${group.key}`)}</span>
+                        <span className="font-mono text-[10px] opacity-80">
+                          ({group.commands.length})
+                        </span>
+                      </Badge>
+                    ))}
+                  </div>
+                  <ul className="bg-muted/30 max-h-40 space-y-1 overflow-auto rounded border p-2">
+                    {preview.aclCommands.map((command) => (
+                      <li key={command} className="font-mono text-xs break-all">
+                        {command}
+                        {preview.addedCommands?.includes(command) && (
+                          <strong className="ml-2 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 font-sans text-[11px] text-amber-900 dark:text-amber-200">
+                            {t("extensionCenter.market.addedPermission")}
+                          </strong>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </div>
             <p className="text-muted-foreground text-xs">{t("extensionCenter.market.trustNote")}</p>

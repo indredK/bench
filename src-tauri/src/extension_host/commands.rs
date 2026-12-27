@@ -101,6 +101,36 @@ pub struct ExtensionSummary {
     pub enabled: bool,
     /// 宿主版本是否满足 `engines.bench`（不兼容时禁止打开）。
     pub compatible: bool,
+    pub engines_bench: String,
+    pub acl_commands: Vec<String>,
+    pub file_count: usize,
+    pub expires_at: Option<String>,
+    pub receipt_channel: Option<String>,
+    pub receipt_official: Option<bool>,
+    pub has_signer: bool,
+}
+
+/// 按需完整性校验报告（`ext_verify_installed`，宿主主窗口专用）。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionVerifyReport {
+    pub extension_id: String,
+    pub version: Option<String>,
+    pub ok: bool,
+    pub manifest_valid: bool,
+    pub platform_supported: bool,
+    pub engine_compatible: bool,
+    pub signature_verified: bool,
+    pub files_verified: bool,
+    pub revoked: bool,
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub receipt_channel: Option<String>,
+    pub receipt_official: Option<bool>,
+    pub signer_digest: Option<String>,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub checked_at_unix: i64,
 }
 
 /// 插件根目录：`$APPDATA/extensions`。
@@ -189,6 +219,12 @@ pub fn ext_list_installed(app: AppHandle) -> AppResult<Vec<ExtensionSummary>> {
         // display.zh 可选（v2 起）：缺失回退 en。先取展示名再移动其余字段。
         let display_en = manifest.display_name("en").to_string();
         let display_zh = manifest.display_name("zh").to_string();
+        let receipt = records::Receipt::read(&app, &manifest.id).ok().flatten();
+        let receipt_channel = receipt.as_ref().map(|r| r.channel.clone());
+        let receipt_official = receipt.as_ref().map(|r| r.official);
+        let has_signer =
+            receipt.as_ref().is_some_and(|r| r.signer.is_some()) || manifest.signature.is_some();
+        let file_count = manifest.files.len();
         summaries.push(ExtensionSummary {
             revoked: state == super::activation::State::Revoked,
             platforms: manifest
@@ -203,6 +239,13 @@ pub fn ext_list_installed(app: AppHandle) -> AppResult<Vec<ExtensionSummary>> {
             distribution: manifest.distribution,
             enabled,
             compatible,
+            engines_bench: manifest.engines.bench,
+            acl_commands: manifest.acl.commands,
+            file_count,
+            expires_at: manifest.expires_at,
+            receipt_channel,
+            receipt_official,
+            has_signer,
         });
     }
     summaries.sort_by(|a, b| a.id.cmp(&b.id));
@@ -437,13 +480,230 @@ pub fn ext_open(app: AppHandle, extension_id: String, locale: Option<String>) ->
     Ok(label)
 }
 
-/// 卸载插件：关闭窗口并删除产物目录（含禁用标记）。
+/// 按需校验已安装插件的完整性、清单、平台/宿主兼容性、签名/收据与吊销状态（仅宿主主窗口可调）。
+#[tauri::command]
+pub async fn ext_verify_installed(
+    app: AppHandle,
+    webview: tauri::Webview,
+    extension_id: String,
+) -> AppResult<ExtensionVerifyReport> {
+    if webview.label() != "main" {
+        return Err(AppError::forbidden_path(
+            "ext_verify_installed is only available to the host main window",
+        ));
+    }
+    if !super::manifest::is_valid_extension_id(&extension_id) {
+        return Err(AppError::invalid_input(format!(
+            "invalid extension id `{extension_id}`"
+        )));
+    }
+    let dir = extension_dir(&app, &extension_id)?;
+    let records_root = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| AppError::internal(format!("resolve app data dir failed: {e}")))?
+        .join(records::EXT_RECORDS_DIR_NAME);
+    let host_version = app.package_info().version.to_string();
+    let id_clone = extension_id.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        let _guard = super::mutation_guard()?;
+        let _activation = super::activation::guard()?;
+        verify_installed_at(&dir, &records_root, &id_clone, &host_version)
+    })
+    .await
+    .map_err(|e| AppError::task_failed(format!("ext_verify_installed task failed: {e}")))??;
+
+    if !report.ok {
+        audit::record(
+            &app,
+            AuditEvent::VerifyFail,
+            &extension_id,
+            report.version.as_deref(),
+            report.error_message.as_deref(),
+        );
+    }
+    Ok(report)
+}
+
+fn verify_installed_at(
+    dir: &Path,
+    records_root: &Path,
+    extension_id: &str,
+    host_version: &str,
+) -> AppResult<ExtensionVerifyReport> {
+    if !dir.exists() {
+        return Err(AppError::not_found(format!(
+            "extension `{extension_id}` is not installed"
+        )));
+    }
+    let checked_at_unix = chrono::Utc::now().timestamp();
+    let mut error_code: Option<String> = None;
+    let mut error_message: Option<String> = None;
+    let mut record_err = |err: AppError| {
+        if error_code.is_none() {
+            error_code = Some(err.code);
+            error_message = Some(err.message);
+        }
+    };
+
+    let revoked = match super::activation::state(dir) {
+        Ok(super::activation::State::Revoked) => {
+            record_err(AppError::new("EXTENSION_REVOKED", "Revoked by registry"));
+            true
+        }
+        Ok(_) => false,
+        Err(err) => {
+            record_err(err);
+            false
+        }
+    };
+
+    let (manifest, canonical_text) = match read_manifest(dir) {
+        Ok(pair) => pair,
+        Err(err) => {
+            record_err(err);
+            return Ok(ExtensionVerifyReport {
+                extension_id: extension_id.to_owned(),
+                version: None,
+                ok: false,
+                manifest_valid: false,
+                platform_supported: false,
+                engine_compatible: false,
+                signature_verified: false,
+                files_verified: false,
+                revoked,
+                file_count: 0,
+                total_bytes: 0,
+                receipt_channel: None,
+                receipt_official: None,
+                signer_digest: None,
+                error_code,
+                error_message,
+                checked_at_unix,
+            });
+        }
+    };
+
+    let manifest_valid = if manifest.id != extension_id {
+        record_err(AppError::invalid_input(format!(
+            "extension directory id `{extension_id}` does not match manifest id `{}`",
+            manifest.id
+        )));
+        false
+    } else {
+        true
+    };
+
+    let platform_supported = match manifest.ensure_supported_host() {
+        Ok(()) => true,
+        Err(err) => {
+            record_err(err);
+            false
+        }
+    };
+
+    let engine_compatible = if manifest.satisfies_engines(host_version) {
+        true
+    } else {
+        record_err(AppError::unsupported(format!(
+            "extension `{}` requires bench {}, current host is {host_version}",
+            manifest.id, manifest.engines.bench
+        )));
+        false
+    };
+
+    let mut receipt_channel = None;
+    let mut receipt_official = None;
+    let mut signer_digest = None;
+    let signature_verified = match records::Receipt::read_at(records_root, extension_id) {
+        Ok(Some(receipt)) => {
+            receipt_channel = Some(receipt.channel.clone());
+            receipt_official = Some(receipt.official);
+            signer_digest = receipt.signer.clone();
+            match receipt.verify_open(&manifest, &canonical_text) {
+                Ok(()) => true,
+                Err(err) => {
+                    record_err(err);
+                    false
+                }
+            }
+        }
+        Ok(None) => match manifest.distribution {
+            ExtensionDistribution::Bundled => true,
+            ExtensionDistribution::Market => {
+                // The current registry is not proof of where an old installation came from.
+                let key = std::env::var(signature::REGISTRY_PUBKEY_ENV).ok();
+                match signature::verify_signature_with(
+                    &manifest,
+                    &canonical_text,
+                    key.as_deref(),
+                    false,
+                ) {
+                    Ok(()) => true,
+                    Err(err) => {
+                        record_err(err);
+                        false
+                    }
+                }
+            }
+        },
+        Err(err) => {
+            record_err(err);
+            false
+        }
+    };
+
+    let files_verified = match integrity::verify_bundle_integrity(dir, &manifest) {
+        Ok(()) => true,
+        Err(err) => {
+            record_err(err);
+            false
+        }
+    };
+
+    if manifest.distribution == ExtensionDistribution::Market {
+        if let Err(err) = records::check_monotonic_at(records_root, &manifest.id, &manifest.version)
+        {
+            record_err(err);
+        }
+    }
+
+    let ok = manifest_valid
+        && platform_supported
+        && engine_compatible
+        && signature_verified
+        && files_verified
+        && !revoked
+        && error_code.is_none();
+
+    Ok(ExtensionVerifyReport {
+        extension_id: extension_id.to_owned(),
+        version: Some(manifest.version),
+        ok,
+        manifest_valid,
+        platform_supported,
+        engine_compatible,
+        signature_verified,
+        files_verified,
+        revoked,
+        file_count: manifest.files.len(),
+        total_bytes: manifest.files.iter().map(|f| f.size).sum(),
+        receipt_channel,
+        receipt_official,
+        signer_digest,
+        error_code,
+        error_message,
+        checked_at_unix,
+    })
+}
+
+/// 卸载插件：关闭窗口并删除产物目录（含禁用标记，带文件占用有限重试）。
 ///
 /// **默认保留插件私有数据目录**（`$APPDATA/extension-data/<id>/`，spec §9.3）；
 /// 「清除残留数据」独立入口属插件中心 P4 项。同时清除版本水位，
 /// 使重装旧版本不被历史水位卡死。
 #[tauri::command]
-pub fn ext_uninstall(
+pub async fn ext_uninstall(
     app: AppHandle,
     webview: tauri::Webview,
     extension_id: String,
@@ -469,7 +729,10 @@ pub fn ext_uninstall(
         fs::create_dir_all(parent).map_err(|e| AppError::io(e.to_string()))?;
     }
     stop_extension(&app, &extension_id)?;
-    retire_bundle(&dir, &marker)?;
+    let dir_for_retire = dir.clone();
+    tokio::task::spawn_blocking(move || retire_bundle(&dir_for_retire, &marker))
+        .await
+        .map_err(|e| AppError::task_failed(format!("ext_uninstall task failed: {e}")))??;
     super::activation::retired(&dir);
     // 产物已删除；水位清理失败不阻断卸载（仅记录）。
     if let Err(error) = records::clear_record(&app, &extension_id) {
@@ -629,34 +892,231 @@ pub fn ext_poc_report(app: AppHandle, payload: Value) -> AppResult<()> {
     audit::append_jsonl_line(&path, &sanitized)
 }
 
-fn retire_bundle(dir: &Path, marker: &Path) -> AppResult<()> {
+const UNINSTALL_RETRY_DELAYS_MS: &[u64] = &[80, 160, 240, 320];
+
+fn is_busy_io_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+    ) || matches!(error.raw_os_error(), Some(5 | 16 | 32 | 33 | 66))
+}
+
+fn cleanup_stale_removed_siblings(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let text = name.to_string_lossy();
+        let retired = text.strip_prefix(".removed-").is_some_and(|suffix| {
+            uuid::Uuid::parse_str(suffix)
+                .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == suffix)
+        });
+        if retired && entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn retire_bundle_with<F>(
+    dir: &Path,
+    marker: &Path,
+    retry_delays_ms: &[u64],
+    mut rename_op: F,
+) -> AppResult<()>
+where
+    F: FnMut(&Path, &Path) -> std::io::Result<()>,
+{
     fs::write(marker, "").map_err(|e| AppError::io(format!("persist uninstall: {e}")))?;
     let retired = dir.with_file_name(format!(".removed-{}", uuid::Uuid::new_v4()));
-    if let Err(error) = fs::rename(dir, &retired) {
+    let max_attempts = retry_delays_ms.len() + 1;
+    let mut last_error: Option<std::io::Error> = None;
+
+    for attempt in 0..max_attempts {
+        match rename_op(dir, &retired) {
+            Ok(()) => {
+                last_error = None;
+                break;
+            }
+            Err(error) => {
+                let busy = is_busy_io_error(&error);
+                last_error = Some(error);
+                if busy && attempt < retry_delays_ms.len() {
+                    let delay = retry_delays_ms[attempt];
+                    if delay > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(delay));
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    if let Some(error) = last_error {
         let _ = fs::remove_file(marker);
+        if is_busy_io_error(&error) {
+            return Err(AppError::new(
+                "EXTENSION_FILES_IN_USE",
+                "Extension files are currently in use. Close any running extension windows or processes and try again.",
+            ));
+        }
         return Err(AppError::io(format!("uninstall extension: {error}")));
     }
-    if let Err(error) = fs::remove_dir_all(retired) {
+
+    if let Err(error) = fs::remove_dir_all(&retired) {
         eprintln!("[extension_host] cleanup after uninstall: {error}");
+    }
+    if let Some(parent) = dir.parent() {
+        cleanup_stale_removed_siblings(parent);
     }
     Ok(())
 }
 
-#[test]
-fn uninstall_preserves_private_data_and_marks_only_successful_removals() {
-    let root = std::env::temp_dir().join(format!("bench-retire-{}", uuid::Uuid::new_v4()));
-    let dir = root.join("extensions/demo");
-    let marker = root.join("uninstalled");
-    let data = root.join("extension-data/demo");
-    fs::create_dir_all(&data).unwrap();
-    fs::write(data.join("settings"), "saved").unwrap();
-    assert!(retire_bundle(&dir, &marker).is_err());
-    assert!(!marker.exists());
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("index.html"), "demo").unwrap();
-    retire_bundle(&dir, &marker).unwrap();
-    assert!(!dir.exists());
-    assert!(marker.is_file());
-    assert_eq!(fs::read_to_string(data.join("settings")).unwrap(), "saved");
-    fs::remove_dir_all(root).ok();
+fn retire_bundle(dir: &Path, marker: &Path) -> AppResult<()> {
+    retire_bundle_with(dir, marker, UNINSTALL_RETRY_DELAYS_MS, |from, to| {
+        fs::rename(from, to)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[test]
+    fn uninstall_preserves_private_data_and_marks_only_successful_removals() {
+        let root = std::env::temp_dir().join(format!("bench-retire-{}", uuid::Uuid::new_v4()));
+        let dir = root.join("extensions/demo");
+        let stale = root.join(format!("extensions/.removed-{}", uuid::Uuid::new_v4()));
+        let unrelated = root.join("extensions/.removed-stale-old");
+        fs::create_dir_all(&unrelated).unwrap();
+        let marker = root.join("uninstalled");
+        let data = root.join("extension-data/demo");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("settings"), "saved").unwrap();
+        assert!(retire_bundle(&dir, &marker).is_err());
+        assert!(!marker.exists());
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(dir.join("index.html"), "demo").unwrap();
+        retire_bundle(&dir, &marker).unwrap();
+        assert!(!dir.exists());
+        assert!(unrelated.is_dir());
+        assert!(
+            !stale.exists(),
+            "stale .removed-* sibling should be cleaned"
+        );
+        assert!(marker.is_file());
+        assert_eq!(fs::read_to_string(data.join("settings")).unwrap(), "saved");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn uninstall_retries_transient_busy_error_and_reports_files_in_use_when_exhausted() {
+        let root = std::env::temp_dir().join(format!("bench-retry-{}", uuid::Uuid::new_v4()));
+        let dir = root.join("extensions/demo");
+        let marker = root.join("uninstalled");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("index.html"), "demo").unwrap();
+
+        // Succeeds on 3rd attempt after 2 transient PermissionDenied errors.
+        let mut attempts = 0usize;
+        retire_bundle_with(&dir, &marker, &[0, 0, 0, 0], |from, to| {
+            attempts += 1;
+            if attempts < 3 {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "sharing violation",
+                ))
+            } else {
+                fs::rename(from, to)
+            }
+        })
+        .expect("should succeed after transient busy retry");
+        assert_eq!(attempts, 3);
+        assert!(marker.is_file());
+
+        // Exhausting all 5 busy attempts rolls back marker and returns EXTENSION_FILES_IN_USE.
+        fs::create_dir_all(&dir).unwrap();
+        let _ = fs::remove_file(&marker);
+        let mut exhausted_attempts = 0usize;
+        let err = retire_bundle_with(&dir, &marker, &[0, 0, 0, 0], |_, _| {
+            exhausted_attempts += 1;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "locked",
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(exhausted_attempts, 5);
+        assert_eq!(err.code, "EXTENSION_FILES_IN_USE");
+        assert!(!marker.exists(), "marker must be removed on failure");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn verify_installed_reports_itemized_pass_and_tamper_failures() {
+        let root = std::env::temp_dir().join(format!("bench-verify-{}", uuid::Uuid::new_v4()));
+        let dir = root.join("extensions/demo");
+        let records_root = root.join("records");
+        fs::create_dir_all(&dir).unwrap();
+        let html = b"<html>ok</html>";
+        fs::write(dir.join("index.html"), html).unwrap();
+        let manifest = format!(
+            r#"{{
+                "schemaVersion": 2,
+                "id": "demo",
+                "version": "1.0.0",
+                "display": {{ "en": "Demo" }},
+                "distribution": "bundled",
+                "entry": {{ "index": "index.html" }},
+                "files": [{{ "path": "index.html", "sha256": "{}", "size": {} }}],
+                "acl": {{ "commands": [] }},
+                "engines": {{ "bench": ">=1.0.0" }}
+            }}"#,
+            sha256_hex(html),
+            html.len()
+        );
+        fs::write(dir.join(MANIFEST_FILE), &manifest).unwrap();
+
+        let ok_report = verify_installed_at(&dir, &records_root, "demo", "1.53.0").unwrap();
+        assert!(ok_report.ok);
+        assert!(ok_report.manifest_valid);
+        assert!(ok_report.platform_supported);
+        assert!(ok_report.engine_compatible);
+        assert!(ok_report.signature_verified);
+        assert!(ok_report.files_verified);
+        assert!(!ok_report.revoked);
+        assert_eq!(ok_report.file_count, 1);
+        assert_eq!(ok_report.total_bytes, html.len() as u64);
+
+        // Tampered file causes files_verified = false and ok = false.
+        fs::write(dir.join("index.html"), b"<html>evil</html>").unwrap();
+        let bad_report = verify_installed_at(&dir, &records_root, "demo", "1.53.0").unwrap();
+        assert!(!bad_report.ok);
+        assert!(bad_report.manifest_valid);
+        assert!(!bad_report.files_verified);
+        assert_eq!(bad_report.error_code.as_deref(), Some("FORBIDDEN_PATH"));
+
+        // Restore valid file but mark revoked -> revoked = true and ok = false.
+        fs::write(dir.join("index.html"), html).unwrap();
+        super::super::activation::revoke(&dir).unwrap();
+        let revoked_report = verify_installed_at(&dir, &records_root, "demo", "1.53.0").unwrap();
+        assert!(!revoked_report.ok);
+        assert!(revoked_report.revoked);
+        assert_eq!(
+            revoked_report.error_code.as_deref(),
+            Some("EXTENSION_REVOKED")
+        );
+
+        fs::remove_dir_all(root).ok();
+    }
 }

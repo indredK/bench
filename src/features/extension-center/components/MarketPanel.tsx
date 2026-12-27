@@ -9,7 +9,7 @@ import { discoveryFields, platformNames } from "../lib/discovery"
 import { useRef, useState, useLayoutEffect, type ReactNode } from "react"
 import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual"
 import { useTranslation } from "react-i18next"
-import { ArrowRight, Puzzle, Star } from "lucide-react"
+import { ArrowRight, Info, Puzzle, Star } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -41,6 +41,7 @@ export function MarketPanel({
   installed,
   onOpen,
   onUninstall,
+  onInspect,
   onToggleFavorite,
   onView,
   readOnly,
@@ -59,6 +60,7 @@ export function MarketPanel({
   installed: ExtensionSummary[]
   onOpen: (id: string) => void
   onUninstall: (item: ExtensionSummary) => void
+  onInspect?: (id: string) => void
   onToggleFavorite: (id: string) => void
   onView: (id: string) => void
   readOnly: boolean
@@ -162,6 +164,7 @@ export function MarketPanel({
               unread={unreadIds.has(entry.id)}
               onOpen={onOpen}
               onUninstall={onUninstall}
+              onInspect={onInspect}
               readOnly={readOnly}
               blocked={blocked}
               busy={entry.versions.some((version) =>
@@ -285,6 +288,7 @@ function MarketRow({
   local,
   onOpen,
   onUninstall,
+  onInspect,
   onToggleFavorite,
   onView,
   readOnly,
@@ -300,6 +304,7 @@ function MarketRow({
   local: ExtensionSummary | undefined
   onOpen: (id: string) => void
   onUninstall: (item: ExtensionSummary) => void
+  onInspect?: (id: string) => void
   onToggleFavorite: (id: string) => void
   onView: (id: string) => void
   readOnly: boolean
@@ -318,7 +323,12 @@ function MarketRow({
   const detail = [entry.id, entry.publisherName].filter(Boolean).join(" · ")
 
   return (
-    <div className={cn("grid items-center gap-3 border-t px-4 py-2.5", GRID)}>
+    <div
+      className={cn(
+        "hover:bg-muted/35 grid items-center gap-3 border-t px-4 py-2.5 transition-colors motion-reduce:transition-none",
+        GRID,
+      )}
+    >
       <div className="min-w-0">
         <div className="flex items-center gap-1">
           <Button
@@ -346,6 +356,22 @@ function MarketRow({
             </span>
             {unread && <Badge variant="secondary">{t("extensionCenter.market.newPlugin")}</Badge>}
           </button>
+          {onInspect && (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+              aria-label={t("extensionCenter.detail.openDetails")}
+              title={t("extensionCenter.detail.openDetails")}
+              onClick={() => {
+                onView(entry.id)
+                onInspect(entry.id)
+              }}
+            >
+              <Info size={12} />
+            </Button>
+          )}
         </div>
         <p
           className={
@@ -387,7 +413,10 @@ function MarketRow({
         {entry.claimRequired ? (
           <Badge variant="outline">{t("extensionCenter.market.unbound")}</Badge>
         ) : action === "update" ? (
-          <Badge variant="outline" className="border-blue-300 text-blue-700 dark:text-blue-300">
+          <Badge
+            variant="outline"
+            className="border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300"
+          >
             {t("extensionCenter.market.updateAvailable")}
           </Badge>
         ) : installedVersion ? (

@@ -9,6 +9,7 @@ import type {
   ExtensionPipeMessage,
   ExtensionServiceStatus,
   ExtensionSummary,
+  ExtensionVerifyReport,
   HostCapability,
   MarketInstallPreview,
   MarketListing,
@@ -180,6 +181,16 @@ export function commitMarketInstall(
   })
 }
 
+/** 标记市场新上架插件为已读（跨重启持久化，仅宿主窗口）。 */
+export function markMarketPluginsSeen(pluginIds: string[]) {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.marketMarkSeen, { pluginIds })
+}
+
+/** 对已安装插件执行按需完整性核验（manifest / 平台 / 引擎 / 签名 / 逐文件 SHA-256）。 */
+export function verifyInstalledExtension(extensionId: string): Promise<ExtensionVerifyReport> {
+  return invokeTauriCommand(TAURI_COMMANDS.extensionHost.verifyInstalled, { extensionId })
+}
+
 /** 读取插件子系统诊断（审计日志 + 运行时错误尾部）。 */
 export function getExtensionDiagnostics() {
   return invokeTauriCommand(TAURI_COMMANDS.extensionHost.diagnostics)
@@ -198,6 +209,7 @@ export function getExtensionCapabilities(): Promise<HostCapability> {
 export type {
   EmbeddedBounds,
   ExtensionSummary,
+  ExtensionVerifyReport,
   ExtensionPipeMessage,
   ExtensionServiceStatus,
   MarketListing,

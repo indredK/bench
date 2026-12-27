@@ -14,7 +14,9 @@ import {
   openExtension,
   setExtensionEnabled,
   uninstallExtension,
+  verifyInstalledExtension,
   type ExtensionSummary,
+  type ExtensionVerifyReport,
 } from "@/lib/tauri/commands/extension-center"
 import { parseCommandError, translateError, type AppErrorShape } from "@/lib/tauri/errors"
 import type { PluginDataAccounting } from "@/lib/tauri/types/extension-center"
@@ -33,8 +35,11 @@ export function useExtensionCenterController() {
   const setBusy = useExtensionCenterStore((s) => s.setBusy)
   const { run: runRefresh } = useGuardedAsync()
   const { pendingKeys: storageLoadingIds, run: runStorageLoad } = useGuardedAsyncSet<string>()
+  const { pendingKeys: verifyingIds, run: runVerify } = useGuardedAsyncSet<string>()
   const [storageById, setStorageById] = useState<Record<string, PluginDataAccounting>>({})
   const [storageErrorById, setStorageErrorById] = useState<Record<string, AppErrorShape | null>>({})
+  const [verifyById, setVerifyById] = useState<Record<string, ExtensionVerifyReport>>({})
+  const [verifyErrorById, setVerifyErrorById] = useState<Record<string, AppErrorShape | null>>({})
   const mountedRef = useRef(true)
   const locale = i18n.resolvedLanguage || i18n.language
 
@@ -149,6 +154,50 @@ export function useExtensionCenterController() {
     [runStorageLoad],
   )
 
+  const verifyExtension = useCallback(
+    async (extensionId: string) => {
+      return runVerify(extensionId, async () => {
+        const current = () =>
+          useExtensionCenterStore.getState().items.find((item) => item.id === extensionId)
+        const item = current()
+        if (!item) return
+        if (mountedRef.current) {
+          setVerifyById((prev) => {
+            const next = { ...prev }
+            delete next[extensionId]
+            return next
+          })
+          setVerifyErrorById((prev) => ({ ...prev, [extensionId]: null }))
+        }
+        try {
+          const report = await verifyInstalledExtension(extensionId)
+          if (!mountedRef.current || current() !== item || report.extensionId !== extensionId)
+            return report
+          setVerifyById((prev) => ({ ...prev, [extensionId]: report }))
+          if (report.ok) {
+            toast.success(t("extensionCenter.detail.verifyPassed"))
+          } else {
+            toast.error(t("extensionCenter.detail.verifyFailed"))
+          }
+          return report
+        } catch (rawError) {
+          if (!mountedRef.current || current() !== item) return undefined
+          const parsed = parseCommandError(rawError)
+          setVerifyErrorById((prev) => ({ ...prev, [extensionId]: parsed }))
+          toast.error(translateError(t, parsed, t("extensionCenter.detail.verifyError")))
+          return undefined
+        }
+      })
+    },
+    [runVerify, t],
+  )
+
+  // A refresh can reinstall the same version or change its revocation status.
+  useEffect(() => {
+    setVerifyById({})
+    setVerifyErrorById({})
+  }, [items])
+
   const hideAllEmbedded = useCallback(() => {
     void hideAllEmbeddedExtensions().catch(() => {
       // Best-effort hide when leaving or locking the view.
@@ -173,11 +222,15 @@ export function useExtensionCenterController() {
     storageById,
     storageErrorById,
     storageLoadingIds,
+    verifyById,
+    verifyErrorById,
+    verifyingIds,
     refresh,
     open,
     toggleEnabled,
     uninstall,
     loadStorageAccounting,
+    verifyExtension,
     hideAllEmbedded,
     closeEmbedded,
   }

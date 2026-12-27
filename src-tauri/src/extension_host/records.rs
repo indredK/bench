@@ -96,7 +96,7 @@ fn record_at(root: &Path, extension_id: &str, version: &str) -> AppResult<()> {
 }
 
 /// 版本单调性检查（纯文件系统核心）：`version < 已记录` → 重放/降级，拒绝。
-fn check_monotonic_at(root: &Path, extension_id: &str, version: &str) -> AppResult<()> {
+pub(super) fn check_monotonic_at(root: &Path, extension_id: &str, version: &str) -> AppResult<()> {
     let Some(installed) = read_record_at(root, extension_id)? else {
         return Ok(());
     };

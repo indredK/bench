@@ -313,6 +313,8 @@ mod tests {
             "proxy_login",
             "ext_set_enabled",
             "ext_uninstall",
+            "ext_verify_installed",
+            "ext_market_mark_seen",
         ] {
             assert!(
                 !is_command_allowed(command),
