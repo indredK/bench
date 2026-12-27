@@ -56,7 +56,9 @@ fn snapshot_path(cache_root: &Path, source_id: &str) -> AppResult<PathBuf> {
 }
 
 /// Save a validated catalog snapshot atomically, preserving previously seen plugin IDs
-/// for the same `(source_id, location_digest)`.
+/// for the same `(source_id, location_digest)`. On the first-ever snapshot for a source,
+/// seeds `seen_plugin_ids` with `initial_plugin_ids` so fresh installs do not flag the
+/// entire initial catalog as unread.
 pub fn save_snapshot(
     cache_root: &Path,
     source_id: &str,
@@ -64,6 +66,7 @@ pub fn save_snapshot(
     revision: &str,
     fetched_at_unix: i64,
     raw_json: &str,
+    initial_plugin_ids: &[&str],
 ) -> AppResult<PersistedCatalogSnapshot> {
     if !super::super::manifest::is_valid_sha256_hex(location_digest)
         || !super::super::manifest::is_valid_sha256_hex(revision)
@@ -79,11 +82,20 @@ pub fn save_snapshot(
     }
     fs::create_dir_all(cache_root)
         .map_err(|e| AppError::io(format!("create catalog cache dir: {e}")))?;
-    let existing_seen = load_snapshot(cache_root, source_id, location_digest)
+    let existing_seen = match load_snapshot(cache_root, source_id, location_digest)
         .ok()
         .flatten()
-        .map(|s| s.seen_plugin_ids)
-        .unwrap_or_default();
+    {
+        Some(existing) => existing.seen_plugin_ids,
+        None => {
+            let seeded: BTreeSet<String> = initial_plugin_ids
+                .iter()
+                .filter(|id| !id.is_empty() && id.len() <= 128)
+                .map(|id| (*id).to_owned())
+                .collect();
+            seeded.into_iter().collect()
+        }
+    };
 
     let snapshot = PersistedCatalogSnapshot {
         schema_version: SNAPSHOT_SCHEMA_VERSION,
@@ -143,7 +155,6 @@ pub fn unread_plugin_ids<'a>(
 }
 
 /// Persist acknowledged plugin IDs for a source (cross-restart unread clearing).
-#[allow(dead_code)] // Exposed for cross-restart unread acknowledgement IPC.
 pub fn mark_seen(
     cache_root: &Path,
     source_id: &str,
@@ -238,7 +249,7 @@ mod tests {
         let raw = r#"{"schemaVersion":1,"extensions":[]}"#;
         let rev = digest(raw);
 
-        let saved = save_snapshot(&root, "src-alpha", &loc, &rev, 1_700_000_000, raw).unwrap();
+        let saved = save_snapshot(&root, "src-alpha", &loc, &rev, 1_700_000_000, raw, &[]).unwrap();
         assert_eq!(saved.revision, rev);
         assert!(saved.seen_plugin_ids.is_empty());
 
@@ -260,8 +271,35 @@ mod tests {
         // Saving a newer revision preserves seen_plugin_ids across restarts.
         let raw2 = r#"{"schemaVersion":1,"extensions":[{"id":"a"}]}"#;
         let rev2 = digest(raw2);
-        let saved2 = save_snapshot(&root, "src-alpha", &loc, &rev2, 1_700_000_100, raw2).unwrap();
+        let saved2 = save_snapshot(
+            &root,
+            "src-alpha",
+            &loc,
+            &rev2,
+            1_700_000_100,
+            raw2,
+            &["a", "b"],
+        )
+        .unwrap();
         assert_eq!(saved2.seen_plugin_ids, vec!["a".to_owned()]);
+
+        // Fresh source seeds seen_plugin_ids with initial catalog IDs, so only newly added IDs are unread.
+        let seeded = save_snapshot(
+            &root,
+            "src-seeded",
+            &loc,
+            &rev2,
+            1_700_000_200,
+            raw2,
+            &["a"],
+        )
+        .unwrap();
+        assert_eq!(seeded.seen_plugin_ids, vec!["a".to_owned()]);
+        assert!(unread_plugin_ids(&seeded.seen_plugin_ids, ["a"]).is_empty());
+        assert_eq!(
+            unread_plugin_ids(&seeded.seen_plugin_ids, ["a", "new-plugin"]),
+            vec!["new-plugin".to_owned()]
+        );
 
         // Wrong location digest returns None.
         let other_loc = digest("https://other.example.org/catalog");
@@ -298,6 +336,7 @@ mod tests {
                 &rev,
                 1_700_000_000 + i as i64,
                 raw,
+                &[],
             )
             .unwrap();
         }

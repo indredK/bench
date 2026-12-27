@@ -1,10 +1,11 @@
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
-import { ArrowRight, HardDrive, Loader2 } from "lucide-react"
+import { ArrowRight, HardDrive, Info, Loader2 } from "lucide-react"
 
 import { FloatingNotice } from "@/components/common/FloatingNotice"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { formatBytes } from "@/features/extension-center/lib/acl-groups"
 import { translateError, type AppErrorShape } from "@/lib/tauri/errors"
 import type { ExtensionSummary, PluginDataAccounting } from "@/lib/tauri/types/extension-center"
 import { cn } from "@/lib/utils"
@@ -13,14 +14,6 @@ import { selectMetadata, useResolvedLocale } from "../lib/metadata"
 
 const GRID =
   "min-w-[42rem] grid-cols-[minmax(0,1fr)_8rem_6rem_18rem] @min-[48rem]:grid-cols-[minmax(0,1fr)_8rem_5rem_6rem_18rem]"
-
-function formatBytes(bytes: number, locale: string): string {
-  if (bytes < 1024) return `${bytes.toLocaleString(locale)} B`
-  if (bytes < 1048576) {
-    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024)} KiB`
-  }
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1048576)} MiB`
-}
 
 /**
  * Installed Panel / 已安装插件: 只做渲染.
@@ -39,6 +32,7 @@ export function InstalledPanel({
   storageErrorById = {},
   storageLoadingIds,
   onLoadStorage,
+  onInspect,
   onBrowse,
   updating,
   onRefresh,
@@ -58,6 +52,7 @@ export function InstalledPanel({
   storageErrorById?: Record<string, AppErrorShape | null>
   storageLoadingIds?: ReadonlySet<string>
   onLoadStorage?: (pluginId: string) => void
+  onInspect?: (pluginId: string) => void
   onBrowse: () => void
   updates: Record<string, string>
   /** 正在 prepare 的更新（`id@version`）。 */
@@ -169,18 +164,47 @@ export function InstalledPanel({
 
         return (
           <div key={item.id} className="border-t">
-            <div className={cn("grid items-center gap-2 px-3 py-2.5", GRID)}>
+            <div
+              className={cn(
+                "hover:bg-muted/35 grid items-center gap-2 px-3 py-2.5 transition-colors motion-reduce:transition-none",
+                GRID,
+              )}
+            >
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <p className="truncate text-sm font-medium" title={displayName}>
-                    {displayName}
-                  </p>
+                <div className="flex items-center gap-1">
+                  {onInspect ? (
+                    <button
+                      type="button"
+                      onClick={() => onInspect(item.id)}
+                      className="focus-visible:ring-ring hover:text-primary truncate rounded text-left text-sm font-medium transition-colors focus-visible:ring-2 motion-reduce:transition-none"
+                      title={displayName}
+                    >
+                      {displayName}
+                    </button>
+                  ) : (
+                    <p className="truncate text-sm font-medium" title={displayName}>
+                      {displayName}
+                    </p>
+                  )}
+                  {onInspect && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+                      aria-label={t("extensionCenter.detail.openDetails")}
+                      title={t("extensionCenter.detail.openDetails")}
+                      onClick={() => onInspect(item.id)}
+                    >
+                      <Info size={12} />
+                    </Button>
+                  )}
                   {onLoadStorage && (
                     <Button
                       type="button"
                       variant={storageExpanded ? "secondary" : "ghost"}
                       size="icon-sm"
-                      className="size-6 shrink-0"
+                      className="text-muted-foreground hover:text-foreground size-6 shrink-0"
                       aria-label={t("extensionCenter.storage.toggle")}
                       title={t("extensionCenter.storage.toggle")}
                       aria-expanded={storageExpanded}
@@ -190,16 +214,16 @@ export function InstalledPanel({
                     </Button>
                   )}
                 </div>
-                <p className="text-muted-foreground truncate text-xs" title={item.id}>
+                <p className="text-muted-foreground truncate font-mono text-[11px]" title={item.id}>
                   {item.id}
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1 font-mono text-xs">
+              <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums">
                 {target ? (
                   <>
                     <span className="text-muted-foreground">{item.version}</span>
                     <ArrowRight size={11} className="text-muted-foreground" aria-hidden />
-                    <span className="font-semibold">{target}</span>
+                    <span className="text-primary font-semibold">{target}</span>
                   </>
                 ) : (
                   item.version
@@ -218,8 +242,8 @@ export function InstalledPanel({
                     variant="outline"
                     className={cn(
                       item.enabled
-                        ? "border-green-300 text-green-700 dark:text-green-300"
-                        : "border-amber-300 text-amber-700 dark:text-amber-300",
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300",
                     )}
                   >
                     {item.enabled ? t("extensionCenter.enabled") : t("extensionCenter.disabled")}

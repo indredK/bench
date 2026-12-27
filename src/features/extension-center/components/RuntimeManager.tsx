@@ -168,7 +168,7 @@ export function RuntimeManager({ request, close, proceed, packageBytes }: Props)
           </div>
           <progress
             aria-label={label("title")}
-            className="accent-primary block h-2 w-full"
+            className="[&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary block h-2 w-full appearance-none overflow-hidden rounded-full [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-value]:rounded-full"
             max={transfer?.total || 1}
             value={
               transfer?.stage === "download" && transfer.total > 0 ? transfer.received : undefined

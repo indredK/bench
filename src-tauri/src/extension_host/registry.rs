@@ -335,9 +335,7 @@ pub(super) async fn resolve_public_download_addrs(url: &Url) -> AppResult<Vec<So
         .ok_or_else(|| AppError::forbidden_path("download url has no usable port"))?;
     let resolved = tokio::net::lookup_host((host, port))
         .await
-        .map_err(|error| {
-            AppError::internal(format!("resolve extension download host `{host}`: {error}"))
-        })?;
+        .map_err(|_| AppError::new("MARKET_INDEX_HTTP", "Market host resolution failed"))?;
     let mut addresses: Vec<SocketAddr> = resolved
         .map(|address| SocketAddr::new(address.ip(), 0))
         .collect();

@@ -1,6 +1,10 @@
 import { act, renderHook } from "@testing-library/react"
 import { expect, it, vi } from "vitest"
-import { cancelMarketInstall, listMarketExtensions } from "@/lib/tauri/commands/extension-center"
+import {
+  cancelMarketInstall,
+  listMarketExtensions,
+  markMarketPluginsSeen,
+} from "@/lib/tauri/commands/extension-center"
 import type { MarketListing } from "@/lib/tauri/types/extension-center"
 import { useExtensionCenterStore } from "../store"
 import { clearMarketScope, useMarketController } from "./useMarketController"
@@ -8,6 +12,7 @@ import { clearMarketScope, useMarketController } from "./useMarketController"
 vi.mock("@/lib/tauri/commands/extension-center", () => ({
   cancelMarketInstall: vi.fn().mockResolvedValue(undefined),
   listMarketExtensions: vi.fn(),
+  markMarketPluginsSeen: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
@@ -274,6 +279,57 @@ it("retains live revocations against late installed lists without touching a dif
     expect(store.getState().items[0]).toMatchObject({ enabled: false, revoked: true })
     act(() => store.getState().setItems([replacement]))
     expect(store.getState().items).toEqual([replacement])
+  } finally {
+    hook.unmount()
+    clearMarketScope()
+    store.setState(store.getInitialState())
+  }
+})
+
+it("treats offline cached listings as read-only and persists markViewed for unreadPluginIds", async () => {
+  clearMarketScope()
+  const store = useExtensionCenterStore
+  vi.mocked(markMarketPluginsSeen).mockClear()
+  vi.mocked(listMarketExtensions).mockResolvedValueOnce({
+    updatedAt: "2026-12-26T00:00:00Z",
+    fromCache: true,
+    cachedAtUnix: 1700000000,
+    cacheStale: true,
+    offlineErrorCode: "EXTENSION_MARKET_TIMEOUT",
+    unreadPluginIds: ["brand-new"],
+    extensions: [
+      {
+        id: "brand-new",
+        displayEn: "Brand New",
+        displayZh: "全新插件",
+        descriptionEn: null,
+        descriptionZh: null,
+        publisherName: "Bench",
+        versions: [
+          {
+            version: "1.0.0",
+            enginesBench: "*",
+            size: 1024,
+            publishedAt: null,
+            yanked: false,
+            compatible: true,
+            installed: false,
+            updateAvailable: false,
+          },
+        ],
+      },
+    ],
+    revokedHits: [],
+  })
+  const hook = renderHook(() => useMarketController("cache:1"))
+  try {
+    await act(async () => {})
+    expect(hook.result.current.fromCache).toBe(true)
+    expect(hook.result.current.readOnly).toBe(true)
+    expect(hook.result.current.unreadMarketIds.has("brand-new")).toBe(true)
+    act(() => hook.result.current.markViewed("brand-new"))
+    expect(hook.result.current.unreadMarketIds.has("brand-new")).toBe(false)
+    expect(markMarketPluginsSeen).toHaveBeenCalledWith(["brand-new"])
   } finally {
     hook.unmount()
     clearMarketScope()

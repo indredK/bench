@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { useRoadmapPanelController } from "@/features/extension-center/hooks/useRoadmapPanelController"
+import { formatBytes } from "@/features/extension-center/lib/acl-groups"
 import { platformNames } from "@/features/extension-center/lib/discovery"
 import { selectMetadata, useResolvedLocale } from "@/features/extension-center/lib/metadata"
 import { compareVersions } from "@/features/extension-center/lib/versions"
@@ -46,14 +47,6 @@ interface EncryptedAndTasksPanelProps {
 interface PendingEncryptedInstall {
   plugin: EncryptedPluginDto
   version: EncryptedVersionDto
-}
-
-function formatBytes(bytes: number, locale: string): string {
-  if (bytes < 1024) return `${bytes.toLocaleString(locale)} B`
-  if (bytes < 1048576) {
-    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024)} KiB`
-  }
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1048576)} MiB`
 }
 
 export function EncryptedAndTasksPanel({
@@ -103,8 +96,8 @@ export function EncryptedAndTasksPanel({
   const canFetch = !ctrl.catalogLoading && ctrl.urlValid && ctrl.pubkeyValid
 
   return (
-    <div className="flex flex-col gap-4">
-      <section className="border-border bg-card rounded-lg border p-4">
+    <div className="divide-border flex flex-col divide-y">
+      <section className="pb-4">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShieldCheck size={16} className="text-primary" />
@@ -157,7 +150,7 @@ export function EncryptedAndTasksPanel({
         )}
       </section>
 
-      <section className="border-border bg-card rounded-lg border p-4">
+      <section className="py-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold">{t("extensionCenter.encrypted.sourceTitle")}</h3>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -371,7 +364,7 @@ export function EncryptedAndTasksPanel({
         )}
       </section>
 
-      <section className="border-border bg-card rounded-lg border p-4">
+      <section className="pt-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Workflow size={16} className="text-primary" />

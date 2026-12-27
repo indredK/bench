@@ -414,3 +414,8 @@ verify_official_release_archive 增加可选旧版本参数 BENCH_TEST_PREVIOUS_
 - [x] 前端安全与规范修复：`InstalledPanel` / `MarketPanel` 改用 `cn()` 拼接样式；`page.tsx` 移除直接命令调用并修复筛选空态误遮挡密文源标签页；`PrivateVaultGate` 防护畸形 URL 抛错、展示 `status.sources` 适配器/信任锚/异常元数据，并为清除令牌与自定义源移除（含 `clearCredential` 选项）接入 `DestructiveConfirmDialog`；`DiagnosticsPanel` 抽离 `useDiagnosticsController`（带 `useGuardedAsync` 重入与卸载守卫）、支持结构化 JSONL 日志解析/安全事件筛选/原始视图/复制，并为停止 Sidecar 接入 `DestructiveConfirmDialog`。
 - [x] 密文源 v2 信任披露与任务安全 UX：`EncryptedAndTasksPanel` 与 `useRoadmapPanelController` 增加 HTTPS 基址与 32 字节 Base64 Ed25519 根公钥校验、自定义根公钥偏离默认信任锚警示、目录过期/吊销横幅、按语言选择元数据（`selectMetadata`）、安装前显式信任确认弹窗，以及后台任务状态/通道本地化与取消前 `DestructiveConfirmDialog` 确认。
 - [x] 生命周期与错误国际化补齐：`InstalledPanel` 为已吊销插件使用 `destructive` 标记并支持按需查看单插件存储占用（`getPluginDataAccounting`）；`EmbeddedExtensionStage` 展示本地化错误详情与返回中心恢复入口；`src/i18n/locales/{zh,en}.json` 补齐 45 个 `extension_host` / v2 / 任务 / 工作流后端错误码双语翻译；`scripts/lib/platform.mjs` 加固 `cmd.exe` 参数转义并拒绝控制字符与 shell 元字符注入。
+- [x] 离线浏览仅在网络故障或临时服务错误时读取公开快照，缓存不改已装插件状态。批量安装在提交时重新检查目录、授权和依赖声明，关闭或切源后释放预览。按需核验与安装互斥，缺失收据的市场包须校验签名，内置插件按分发规则豁免。
+- [x] 功能与视觉综合升级（2026-12-26）：
+  - 后端离线缓存回退（`fromCache` / `cachedAtUnix` / `cacheStale` / `offlineErrorCode`）+ 跨重启新上架已读追踪（`ext_market_mark_seen`）、按需完整性核验命令（`ext_verify_installed` + `ExtensionVerifyReport`）、卸载占用重试与 `EXTENSION_FILES_IN_USE` 错误码；
+  - 前端新增 `SourceStatusBar`（状态筛选芯片、在线/离线缓存/异常状态指示、离线只读缓存横幅与一键重试）、排序选择器、`BatchUpdateDialog`（顺序安全校验与逐项权限确认的「更新全部」流程）、`PluginDetailSheet` 侧边详情抽屉（基本信息、按需完整性核验 6 项明细、人类可读分组 ACL 权限、`getPluginDataAccounting` 比例条存储占用）；
+  - 视觉层级与主题优化：扁平化 `EncryptedAndTasksPanel` 嵌套卡片、合并 `DiagnosticsPanel` 工具栏、统一语义状态徽章（浅色/深色双主题适配）、样式化 `RuntimeManager` 进度条，并通过 `1280×800` 浅色/深色真实浏览器截图与 `viewport-1280` E2E 校验。

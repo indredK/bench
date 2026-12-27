@@ -59,31 +59,35 @@ export function PrivateVaultLockScreen({ busy, onUnlock }: PrivateVaultLockScree
     <div className="flex h-full items-center justify-center p-6">
       <form
         onSubmit={(event) => void handleSubmit(event)}
-        className="bg-card border-border w-full max-w-sm space-y-4 rounded-xl border p-6 shadow-sm"
+        className="bg-card/90 border-border w-full max-w-sm space-y-5 rounded-xl border p-6 shadow-sm"
       >
-        <div className="flex items-center gap-3">
-          <div className="bg-primary/10 text-primary flex h-10 w-10 items-center justify-center rounded-lg">
-            <Lock size={20} />
+        <div className="flex items-start gap-3">
+          <div className="bg-primary/10 text-primary ring-primary/20 flex size-10 shrink-0 items-center justify-center rounded-lg ring-1">
+            <Lock size={18} />
           </div>
-          <div>
-            <h2 className="text-base font-semibold">{t("extensionCenter.vault.lockedTitle")}</h2>
-            <p className="text-muted-foreground text-xs">
+          <div className="min-w-0 space-y-1">
+            <h2 className="text-base font-semibold tracking-tight">
+              {t("extensionCenter.vault.lockedTitle")}
+            </h2>
+            <p className="text-muted-foreground text-xs leading-relaxed">
               {t("extensionCenter.vault.lockedDescription")}
             </p>
           </div>
         </div>
-        <Input
-          type="password"
-          aria-label={t("extensionCenter.vault.pinPlaceholder")}
-          value={pin}
-          onChange={(event) => setPin(event.target.value)}
-          placeholder={t("extensionCenter.vault.pinPlaceholder")}
-          autoFocus
-          disabled={busy}
-        />
-        <Button type="submit" className="w-full" disabled={busy || !pin.trim()}>
-          {busy ? t("extensionCenter.vault.unlocking") : t("extensionCenter.vault.unlock")}
-        </Button>
+        <div className="space-y-2.5">
+          <Input
+            type="password"
+            aria-label={t("extensionCenter.vault.pinPlaceholder")}
+            value={pin}
+            onChange={(event) => setPin(event.target.value)}
+            placeholder={t("extensionCenter.vault.pinPlaceholder")}
+            autoFocus
+            disabled={busy}
+          />
+          <Button type="submit" className="w-full" disabled={busy || !pin.trim()}>
+            {busy ? t("extensionCenter.vault.unlocking") : t("extensionCenter.vault.unlock")}
+          </Button>
+        </div>
       </form>
     </div>
   )

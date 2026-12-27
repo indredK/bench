@@ -342,6 +342,7 @@ macro_rules! app_invoke_handler {
             $crate::extension_host::commands::ext_embed_close,
             $crate::extension_host::commands::ext_set_enabled,
             $crate::extension_host::commands::ext_uninstall,
+            $crate::extension_host::commands::ext_verify_installed,
             $crate::extension_host::commands::ext_data_dir,
             $crate::extension_host::commands::ext_capabilities,
             // 受控插件本地 Sidecar 服务托管与插件管道总线
@@ -363,6 +364,7 @@ macro_rules! app_invoke_handler {
             $crate::extension_host::private_vault::ext_private_vault_change_pin,
             // P4 market 闭环（宿主窗口专用；不进 ext 网关白名单）
             $crate::extension_host::market::ext_market_list,
+            $crate::extension_host::market::ext_market_mark_seen,
             $crate::extension_host::market::native_app_market_list,
             $crate::extension_host::market::native_app_check_versions,
             $crate::extension_host::market::native_app_install,

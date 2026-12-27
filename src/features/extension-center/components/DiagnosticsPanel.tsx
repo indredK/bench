@@ -171,9 +171,26 @@ export function DiagnosticsPanel() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-muted-foreground text-sm">{t("extensionCenter.diagnostics.hint")}</p>
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative max-w-sm min-w-[12rem] flex-1">
+          <Search
+            aria-hidden
+            className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4"
+          />
+          <Input
+            type="text"
+            role="searchbox"
+            aria-label={t("extensionCenter.diagnostics.filterPlaceholder")}
+            placeholder={t("extensionCenter.diagnostics.filterPlaceholder")}
+            className="h-8 pl-8 text-xs"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+        <p className="text-muted-foreground hidden text-xs xl:block">
+          {t("extensionCenter.diagnostics.hint")}
+        </p>
+        <div className="ml-auto flex items-center gap-1.5">
           <Button
             type="button"
             variant={securityOnly ? "secondary" : "outline"}
@@ -208,22 +225,6 @@ export function DiagnosticsPanel() {
             {t("extensionCenter.refresh")}
           </Button>
         </div>
-      </div>
-
-      <div className="relative max-w-md">
-        <Search
-          aria-hidden
-          className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4"
-        />
-        <Input
-          type="text"
-          role="searchbox"
-          aria-label={t("extensionCenter.diagnostics.filterPlaceholder")}
-          placeholder={t("extensionCenter.diagnostics.filterPlaceholder")}
-          className="h-8 pl-8 text-xs"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
       </div>
 
       {error ? (

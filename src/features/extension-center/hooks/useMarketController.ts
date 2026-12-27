@@ -13,6 +13,7 @@ import {
   commitMarketInstall,
   listInstalledExtensions,
   listMarketExtensions,
+  markMarketPluginsSeen,
   prepareMarketInstall,
 } from "@/lib/tauri/commands/extension-center"
 import { parseCommandError, translateError } from "@/lib/tauri/errors"
@@ -70,6 +71,24 @@ function expired(checked: number | null) {
   return checked == null || now < checked || now - checked >= EXPIRY_MS
 }
 
+function batchBlocked() {
+  const state = useExtensionCenterStore.getState()
+  return Boolean(
+    !state.marketListing ||
+    state.marketListing.fromCache ||
+    state.snapshotOnly ||
+    state.marketListing.missingVerificationKey ||
+    state.marketError ||
+    state.error ||
+    state.loading ||
+    state.marketLoading ||
+    state.busyIds.length ||
+    state.committing ||
+    state.pendingPreview ||
+    expired(state.marketCheckedAt),
+  )
+}
+
 export function useMarketController(session?: string | null) {
   const collection = useExtensionCenterStore((s) => s.collection)
   const collectionView = useExtensionCenterStore((s) => s.collectionView)
@@ -102,12 +121,19 @@ export function useMarketController(session?: string | null) {
   const markViewed = useCallback(
     (id: string) => {
       if (!session || session !== activeScope) return
+      let changed = false
       useExtensionCenterStore.setState((state) => {
         if (!state.unreadMarketIds.has(id)) return state
+        changed = true
         const unread = new Set(state.unreadMarketIds)
         unread.delete(id)
         return { unreadMarketIds: unread }
       })
+      if (changed) {
+        void Promise.resolve(markMarketPluginsSeen?.([id])).catch(() => {
+          // Best-effort persistence for cross-restart unread tracking.
+        })
+      }
     },
     [session],
   )
@@ -146,14 +172,33 @@ export function useMarketController(session?: string | null) {
           if (latestRequest !== id) return
           failures = 0
           retryAt = 0
-          useExtensionCenterStore.setState((state) => ({
-            items: withRevocations(state.items, listing),
-            unreadMarketIds: nextUnread(state.marketListing, listing, state.unreadMarketIds),
-            marketError: null,
-            marketListing: listing,
-            marketCheckedAt: Date.now(),
-            snapshotOnly: false,
-          }))
+          useExtensionCenterStore.setState((state) => {
+            const diffUnread = nextUnread(state.marketListing, listing, state.unreadMarketIds)
+            const revoked = new Set(listing.revokedHits.map((hit) => hit.id))
+            const byId = new Map(listing.extensions.map((entry) => [entry.id, entry]))
+            const persistedUnread = (listing.unreadPluginIds ?? []).filter((pluginId) => {
+              if (revoked.has(pluginId)) return false
+              const entry = byId.get(pluginId)
+              return Boolean(
+                entry &&
+                !entry.claimRequired &&
+                !entry.versions.some((v) => v.installed) &&
+                entry.versions.some(
+                  (v) =>
+                    !v.yanked && v.compatible && !v.runtimeUnavailable && !v.platformUnsupported,
+                ),
+              )
+            })
+            const mergedUnread = new Set([...diffUnread, ...persistedUnread])
+            return {
+              items: listing.fromCache ? state.items : withRevocations(state.items, listing),
+              unreadMarketIds: mergedUnread,
+              marketError: null,
+              marketListing: listing,
+              marketCheckedAt: Date.now(),
+              snapshotOnly: Boolean(listing.fromCache),
+            }
+          })
         } catch (rawError) {
           if (latestRequest !== id) return
           const error = parseCommandError(rawError)
@@ -258,6 +303,7 @@ export function useMarketController(session?: string | null) {
         state.loading ||
         state.marketLoading ||
         state.snapshotOnly ||
+        state.marketListing?.fromCache ||
         state.marketError ||
         state.marketListing?.missingVerificationKey ||
         expired(state.marketCheckedAt) ||
@@ -293,6 +339,7 @@ export function useMarketController(session?: string | null) {
       if (
         marketLoading ||
         useExtensionCenterStore.getState().snapshotOnly ||
+        useExtensionCenterStore.getState().marketListing?.fromCache ||
         marketError ||
         expired(marketCheckedAt) ||
         useExtensionCenterStore.getState().marketListing?.missingVerificationKey ||
@@ -359,6 +406,76 @@ export function useMarketController(session?: string | null) {
     })
   }, [pendingPreview, setPendingPreview, t])
 
+  const prepareBatchItem = useCallback(
+    async (extensionId: string, version: string) => {
+      if (batchBlocked()) return null
+      const started = scope
+      const key = `${extensionId}@${version}`
+      setBusy(key, true)
+      try {
+        const preview = await prepareMarketInstall(extensionId, version)
+        if (scope !== started || preview.id !== extensionId || preview.version !== version) {
+          void Promise.resolve(cancelMarketInstall(preview.reviewId)).catch(() => {})
+          return null
+        }
+        return preview
+      } finally {
+        setBusy(key, false)
+      }
+    },
+    [setBusy],
+  )
+
+  const commitBatchItem = useCallback(
+    async (preview: NonNullable<typeof pendingPreview>, claimAccepted: boolean) => {
+      if (
+        batchBlocked() ||
+        preview.requirements?.version !== preview.version ||
+        !preview.requirements.zh.trim() ||
+        !preview.requirements.en.trim() ||
+        (preview.claimRequired && !claimAccepted)
+      ) {
+        await cancelMarketInstall(preview.reviewId).catch(() => {})
+        return false
+      }
+      const started = scope
+      setCommitting(true)
+      setBusy(preview.id, true)
+      try {
+        await commitMarketInstall(
+          preview.id,
+          preview.version,
+          true,
+          preview.reviewId,
+          claimAccepted,
+        )
+        if (scope !== started) return false
+        try {
+          const items = await listInstalledExtensions()
+          if (scope === started) {
+            setItems(items)
+            useExtensionCenterStore.getState().setError(null)
+          }
+        } catch (error) {
+          if (scope === started) {
+            useExtensionCenterStore.getState().setError(parseCommandError(error))
+          }
+        }
+        return true
+      } finally {
+        setBusy(preview.id, false)
+        setCommitting(false)
+      }
+    },
+    [setBusy, setCommitting, setItems],
+  )
+
+  const cancelBatchPreview = useCallback((reviewId: string) => {
+    void Promise.resolve(cancelMarketInstall(reviewId)).catch(() => {
+      // Best-effort preview cleanup when skipping/cancelling batch item.
+    })
+  }, [])
+
   const sameScope = session === undefined || (session && session === activeScope)
   return {
     collection: sameScope ? collection : emptyCollection(),
@@ -369,9 +486,14 @@ export function useMarketController(session?: string | null) {
     markViewed,
     unreadMarketIds: sameScope ? unreadMarketIds : new Set<string>(),
     checkedAt: sameScope ? checkedAt : null,
+    fromCache: sameScope ? Boolean(marketListing?.fromCache) : false,
+    cachedAtUnix: sameScope ? (marketListing?.cachedAtUnix ?? null) : null,
+    cacheStale: sameScope ? Boolean(marketListing?.cacheStale) : false,
+    offlineErrorCode: sameScope ? (marketListing?.offlineErrorCode ?? null) : null,
     readOnly:
       !sameScope ||
       snapshotOnly ||
+      Boolean(marketListing?.fromCache) ||
       !!marketError ||
       !!marketListing?.missingVerificationKey ||
       expired(checkedAt),
@@ -385,5 +507,8 @@ export function useMarketController(session?: string | null) {
     prepareInstall,
     confirmInstall,
     cancelInstall,
+    prepareBatchItem,
+    commitBatchItem,
+    cancelBatchPreview,
   }
 }

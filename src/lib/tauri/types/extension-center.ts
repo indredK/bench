@@ -13,6 +13,13 @@ export interface ExtensionSummary {
   platforms?: string[]
   descriptionEn?: string | null
   descriptionZh?: string | null
+  enginesBench?: string
+  aclCommands?: string[]
+  fileCount?: number
+  expiresAt?: string | null
+  receiptChannel?: string | null
+  receiptOfficial?: boolean | null
+  hasSigner?: boolean
   id: string
   version: string
   displayZh: string
@@ -21,6 +28,27 @@ export interface ExtensionSummary {
   enabled: boolean
   /** 宿主版本是否满足 manifest.engines.bench（不兼容时禁止打开）。 */
   compatible: boolean
+}
+
+/** 按需完整性核验报告（Rust `ext_verify_installed` 返回）。 */
+export interface ExtensionVerifyReport {
+  extensionId: string
+  version: string | null
+  ok: boolean
+  manifestValid: boolean
+  platformSupported: boolean
+  engineCompatible: boolean
+  signatureVerified: boolean
+  filesVerified: boolean
+  revoked: boolean
+  fileCount: number
+  totalBytes: number
+  receiptChannel: string | null
+  receiptOfficial: boolean | null
+  signerDigest: string | null
+  errorCode: string | null
+  errorMessage: string | null
+  checkedAtUnix: number
 }
 
 /** market 单版本条目（Rust `MarketVersionDto`；**不含下载 URL** —— D-007 信任边界）。 */
@@ -92,6 +120,11 @@ export interface MarketInstallPreview {
 export interface MarketListing {
   missingVerificationKey?: boolean
   refreshRecordFailed?: boolean
+  fromCache?: boolean
+  cachedAtUnix?: number | null
+  cacheStale?: boolean
+  offlineErrorCode?: string | null
+  unreadPluginIds?: string[]
   updatedAt: string | null
   extensions: MarketExtensionSummary[]
   revokedHits: RevokedHit[]

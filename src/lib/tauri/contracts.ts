@@ -19,6 +19,7 @@ import type {
   ExtensionPipeMessage,
   ExtensionServiceStatus,
   ExtensionSummary,
+  ExtensionVerifyReport,
   HostCapability,
   MarketInstallPreview,
   MarketListing,
@@ -1101,6 +1102,10 @@ export const TAURI_COMMAND_CONTRACTS = {
     },
     void
   >()("ext_market_commit"),
+  ext_market_mark_seen: defineTauriCommand<{ pluginIds: string[] }, void>()("ext_market_mark_seen"),
+  ext_verify_installed: defineTauriCommand<{ extensionId: string }, ExtensionVerifyReport>()(
+    "ext_verify_installed",
+  ),
   ext_v2_device_status: defineTauriCommand<undefined, DeviceIdentityDto>()("ext_v2_device_status"),
   ext_v2_fetch_catalog: defineTauriCommand<
     { baseUrl: string; rootPubkeyB64: string },
@@ -1557,6 +1562,8 @@ export const TAURI_COMMANDS = {
     marketPrepare: commandName("ext_market_prepare"),
     marketCancel: commandName("ext_market_cancel"),
     marketCommit: commandName("ext_market_commit"),
+    marketMarkSeen: commandName("ext_market_mark_seen"),
+    verifyInstalled: commandName("ext_verify_installed"),
     v2DeviceStatus: commandName("ext_v2_device_status"),
     v2FetchCatalog: commandName("ext_v2_fetch_catalog"),
     v2InstallPlugin: commandName("ext_v2_install_plugin"),
@@ -1995,6 +2002,8 @@ export const TAURI_COMMAND_ARG_KEYS = {
     "reviewId",
     "claimAccepted",
   ],
+  ext_market_mark_seen: ["pluginIds"],
+  ext_verify_installed: ["extensionId"],
   ext_v2_device_status: [],
   ext_v2_fetch_catalog: ["baseUrl", "rootPubkeyB64"],
   ext_v2_install_plugin: ["baseUrl", "rootPubkeyB64", "pluginId", "version"],
