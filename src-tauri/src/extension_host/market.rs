@@ -241,51 +241,6 @@ fn access_error(status: reqwest::StatusCode, configured: bool) -> AppError {
     AppError::new(code, format!("{message} HTTP {status}"))
 }
 
-async fn authenticated_file(
-    api: &str,
-    token: Option<&str>,
-    timeout: std::time::Duration,
-) -> AppResult<reqwest::Response> {
-    let token = token.ok_or_else(|| access_error(reqwest::StatusCode::NOT_FOUND, false))?;
-    let response = get_market_response_with_auth(
-        api,
-        timeout,
-        Some(token),
-        Some("application/vnd.github.raw+json"),
-    )
-    .await?;
-    if needs_access(response.status()) {
-        return Err(access_error(response.status(), true));
-    }
-    Ok(response)
-}
-
-/// Commands and login rules are independent of the plugin page lock. Only the
-/// official command repository may trigger a background Keychain lookup.
-pub(crate) async fn retry_command_file<R: Runtime>(
-    app: &AppHandle<R>,
-    url: &str,
-    public: reqwest::Response,
-    timeout: std::time::Duration,
-) -> AppResult<reqwest::Response> {
-    if !needs_access(public.status())
-        || !url
-            .starts_with("https://raw.githubusercontent.com/kindred-plugin-market/command-market/")
-    {
-        return Ok(public);
-    }
-    let Some(api) = contents_api(url) else {
-        return Ok(public);
-    };
-    if !api
-        .starts_with("https://api.github.com/repos/kindred-plugin-market/command-market/contents/")
-    {
-        return Ok(public);
-    }
-    let token = super::private_vault::read_saved_github_pat(app).await?;
-    authenticated_file(&api, token.as_deref().map(String::as_str), timeout).await
-}
-
 /// 解析 `https://github.com/{owner}/{repo}/releases/download/{tag}/{asset}` 结构。
 fn parse_github_release_download_url(url: &str) -> Option<(String, String, String, String)> {
     let parsed = Url::parse(url).ok()?;
@@ -691,14 +646,24 @@ async fn fetch_registry<R: Runtime>(
         (current_source(app)?, session()?.requests.clone())
     };
     let _request = queue.lock().await;
-    let github_token = {
+    if official_channel(&source) {
+        let sealed = super::center::fetch().await?;
         let _guard = SETTINGS_WRITE.lock().await;
         source.check(&current_source(app)?)?;
-        if official_channel(&source) {
-            super::private_vault::read_saved_github_pat(app).await?
-        } else {
-            None
-        }
+        return Ok((
+            ValidatedCatalog {
+                doc: sealed.registry(),
+                revision: sealed.revision(),
+                raw_json: None,
+            },
+            source,
+            None,
+        ));
+    }
+    let github_token: Option<zeroize::Zeroizing<String>> = {
+        let _guard = SETTINGS_WRITE.lock().await;
+        source.check(&current_source(app)?)?;
+        None
     };
     let (response, endpoint, authenticated, sent_tag) =
         catalog_response(&source, github_token.as_deref().map(String::as_str)).await?;
@@ -826,11 +791,7 @@ fn load_offline_fallback(
     location: &str,
     now_unix: i64,
 ) -> Option<(RegistryDoc, i64, bool, Vec<String>)> {
-    if source.builtin
-        && source
-            .base
-            .starts_with(registry::OFFICIAL_PRIVATE_REGISTRY_PREFIX)
-    {
+    if official_channel(source) {
         return None;
     }
     let snapshot = offline_cache::load_snapshot(cache_root, &source.id, location)
@@ -848,6 +809,16 @@ fn load_offline_fallback(
 
 async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<MarketListing> {
     let fetched = fetch_registry(&app).await;
+    let sealed_cache = match &fetched {
+        Err(e)
+            if official_channel(expected)
+                && (is_offline_cache_fallback_eligible(&e.code)
+                    || matches!(e.code.as_str(), "V2_NETWORK_ERROR" | "V2_HTTP_ERROR")) =>
+        {
+            super::center::offline().await.ok().map(|s| s.registry())
+        }
+        _ => None,
+    };
     let _settings = SETTINGS_WRITE.lock().await;
     expected.check(&current_source(&app)?)?;
     let location = records::digest(&expected.base);
@@ -918,7 +889,19 @@ async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<Mar
         }
         Err(error) => {
             let _ = super::private_vault::record_refresh(&app, expected, Err(&error.code));
-            if is_offline_cache_fallback_eligible(&error.code) {
+            if let Some(doc) = sealed_cache {
+                (
+                    doc,
+                    expected.clone(),
+                    false,
+                    true,
+                    None,
+                    false,
+                    Some(error.code),
+                    Vec::new(),
+                )
+            } else if !official_channel(expected) && is_offline_cache_fallback_eligible(&error.code)
+            {
                 if let Some(cache_root) = cache_root_opt.as_deref() {
                     if let Some((cached_doc, fetched_at, stale, unread)) =
                         load_offline_fallback(cache_root, expected, &location, now_unix)
@@ -950,7 +933,9 @@ async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<Mar
     let mut unbound = std::collections::HashSet::new();
     for summary in &installed {
         if let Some(receipt) = records::Receipt::read(&app, &summary.id)? {
-            if receipt.source_id != source.id || receipt.location_hash != location {
+            if official_channel(&source) && receipt.legacy_official() {
+                unbound.insert(summary.id.clone());
+            } else if receipt.source_id != source.id || receipt.location_hash != location {
                 excluded.insert(summary.id.clone());
             }
         } else {
@@ -1103,7 +1088,7 @@ pub async fn native_app_market_list(
         .map_err(|error| AppError::internal(format!("native_app_market_list task: {error}")))
 }
 
-/// Checking the private CI package requires an explicit host request. A second
+/// Checking the device-bound local package requires an explicit host request. A second
 /// window/navigation cannot start another download while the first is active.
 #[tauri::command]
 pub async fn native_app_check_versions(
@@ -1145,7 +1130,7 @@ fn ensure_native_market_host_window(window: &WebviewWindow) -> AppResult<()> {
     Ok(())
 }
 
-/// Install a fixed private CI app. Renderer input is limited to a catalog ID.
+/// Install a fixed, locally sealed app. Renderer input is limited to a catalog ID.
 #[tauri::command]
 pub async fn native_app_install(
     app_id: String,
@@ -1387,7 +1372,9 @@ pub async fn ext_market_prepare(
             ))
         })?;
     let official = official_channel(&source);
-    let signer = if official || signature::dev_mode_enabled() {
+    let signer = if official {
+        Some(records::digest(super::center::ROOT_KEY))
+    } else if signature::dev_mode_enabled() {
         None
     } else {
         std::env::var(signature::REGISTRY_PUBKEY_ENV)
@@ -1398,12 +1385,12 @@ pub async fn ext_market_prepare(
         source_id: source.id.clone(),
         location_hash: records::digest(&source.base),
         manifest_hash: None,
-        official,
+        official: false,
         plugin_id: extension_id.clone(),
         version: version.clone(),
         sha256: version_entry.sha256.clone(),
         signer,
-        channel: "market".into(),
+        channel: if official { "encrypted-v2" } else { "market" }.into(),
     };
     let installed = installed_extension_dir(&app, &extension_id)
         .ok_or_else(|| AppError::invalid_input("Invalid extension path"))?;
@@ -1475,46 +1462,52 @@ pub async fn ext_market_prepare(
             version_entry.size,
         )?;
         // 步骤 3：下载（content-length 预检 + 流式上限，支持私有 GitHub Release 鉴权）。
-        let mut response = download_market_asset_response(
-            &version_entry.download_url,
-            std::time::Duration::from_secs(300),
-            github_token.as_deref().map(String::as_str),
-        )
-        .await?;
-        if !response.status().is_success() {
-            return Err(AppError::internal(format!(
-                "download {}: HTTP {}",
-                version_entry.download_url,
-                response.status()
-            )));
-        }
-        if let Some(length) = response.content_length() {
-            if length != version_entry.size {
-                return Err(AppError::forbidden_path(format!(
-                    "download differs from declared size (content-length {length})"
+        if official {
+            let raw =
+                super::center::bytes(&version_entry.sha256, "package", Some(&revision)).await?;
+            fs::write(&zip_path, &*raw)?;
+        } else {
+            let mut response = download_market_asset_response(
+                &version_entry.download_url,
+                std::time::Duration::from_secs(300),
+                github_token.as_deref().map(String::as_str),
+            )
+            .await?;
+            if !response.status().is_success() {
+                return Err(AppError::internal(format!(
+                    "download {}: HTTP {}",
+                    version_entry.download_url,
+                    response.status()
                 )));
             }
-        }
-        let mut downloaded: u64 = 0;
-        let mut zip_file = fs::File::create(&zip_path)
-            .map_err(|e| AppError::io(format!("create temp zip: {e}")))?;
-        use std::io::Write as _;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| AppError::internal(format!("read download chunk: {e}")))?
-        {
-            downloaded += chunk.len() as u64;
-            if downloaded > version_entry.size {
-                return Err(AppError::forbidden_path(
-                    "download exceeds size limit (possible malicious archive)",
-                ));
+            if let Some(length) = response.content_length() {
+                if length != version_entry.size {
+                    return Err(AppError::forbidden_path(format!(
+                        "download differs from declared size (content-length {length})"
+                    )));
+                }
             }
-            zip_file
-                .write_all(&chunk)
-                .map_err(|e| AppError::io(format!("write temp zip: {e}")))?;
+            let mut downloaded: u64 = 0;
+            let mut zip_file = fs::File::create(&zip_path)
+                .map_err(|e| AppError::io(format!("create temp zip: {e}")))?;
+            use std::io::Write as _;
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| AppError::internal(format!("read download chunk: {e}")))?
+            {
+                downloaded += chunk.len() as u64;
+                if downloaded > version_entry.size {
+                    return Err(AppError::forbidden_path(
+                        "download exceeds size limit (possible malicious archive)",
+                    ));
+                }
+                zip_file
+                    .write_all(&chunk)
+                    .map_err(|e| AppError::io(format!("write temp zip: {e}")))?;
+            }
+            drop(zip_file);
         }
-        drop(zip_file);
 
         // 步骤 4-9：整包校验 → 解压 → manifest/签名/完整性（可测核心）。
         let manifest = verify_staged_package(
@@ -1696,7 +1689,9 @@ pub async fn ext_market_commit(
         let _activation = super::activation::guard()?;
         super::commands::stop_extension(&app, &extension_id)?;
         extraction::promote_staged_bundle(&staging_dir, &final_dir, || {
-            review.receipt.persist(&app)
+            review
+                .receipt
+                .persist_reviewed(&app, review.claim_required && claim_accepted)
         })?;
         super::activation::retired(&final_dir);
         if let Ok(marker) = records::removal_marker(&app, &extension_id) {
@@ -1776,7 +1771,7 @@ pub fn ext_diagnostics(app: AppHandle) -> AppResult<ExtensionDiagnostics> {
 ///
 /// 返回解析后的 manifest（供调用方做水位记录）。
 #[allow(clippy::too_many_arguments)] // 校验管线参数均为必要上下文（registry 绑定 + 环境覆盖）
-fn verify_staged_package(
+pub(super) fn verify_staged_package(
     zip_path: &Path,
     staging_dir: &Path,
     extension_id: &str,
@@ -1943,8 +1938,8 @@ mod tests {
         let cache_root = temp_root("offline-fallback");
         let public_source = MarketSource {
             id: "public-src".into(),
-            builtin: true,
-            base: registry::OFFICIAL_REGISTRY_URL.into(),
+            builtin: false,
+            base: "https://example.org/public-catalog".into(),
             generation: 1,
         };
         let location = records::digest(&public_source.base);
@@ -1988,11 +1983,11 @@ mod tests {
                 .expect("stale snapshot still loads read-only");
         assert!(stale_later);
 
-        // Builtin private source MUST NEVER use offline fallback.
+        // Built-in encrypted source must never use a plaintext snapshot.
         let private_source = MarketSource {
             id: "public-src".into(),
             builtin: true,
-            base: format!("{}main", registry::OFFICIAL_PRIVATE_REGISTRY_PREFIX),
+            base: registry::OFFICIAL_REGISTRY_URL.into(),
             generation: 1,
         };
         assert!(

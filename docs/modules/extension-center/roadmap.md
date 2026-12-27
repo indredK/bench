@@ -5,7 +5,16 @@
 > **架构边界与工作流**（含作者侧流程）：[extension-workflow.md](../../explanation/extension-workflow.md)
 > **插件中心功能规格**：[product-specs/extension-center.md](../../reference/product-specs/extension-center.md) ｜ **未完成项**：[planned/extension-center.md](../../roadmap/planned/extension-center.md)
 > **方向性决策**：[DECISIONS.md](../../explanation/decisions.md)（D-023 / D-024）
-> **最后更新**：2026-12-13（原生应用版本核验归跨端接入，见 D-043、D-044）。
+> **最后更新** 2026-12-27。内置中心已迁移至本机发行，早期章节中的多仓发布方案仅供历史查阅。
+
+## 当前发行与验收
+
+- 活动仓为宿主与 [公开密文中心](https://github.com/kindred-plugin-market/bench-registry-encrypted)。发布者在本地构建、签名和加密。密文中心提供通用工具、签名入口、哈希名密文。客户端不再读取分仓或私有 Actions 产物。
+- 内置源由 Rust 宿主固定验签公钥。下载不带令牌，按版本水位、有效期、密文摘要、设备授权、解密后摘要和包内文件清单核验。只有通过签名检查的运行计划可以选择共享组件。安装前复核版本与权限，旧官方来源首次迁移需要用户确认。
+- 目录与下载缓存仅保存密文及外层签名。解锁后的安装目录、运行文件与本机记录仍为可读数据。关闭应用或锁定中心不能防止拥有本机权限的人读取已安装内容。
+- 原生应用只读取目录绑定的本机密文包，逐一检查标识、架构和临时签名。其他设备没有授权时不能获取受保护内容。移动端只读内置目录。
+- 本地发行通过 `BENCH_VERIFY_LOCAL_RELEASE` 指定隔离工作目录，运行 `extension_host::center::tests::verify_local_release`。线上通过 `BENCH_VERIFY_CHANNEL` 指定已验签入口路径，运行 `verify_remote_release`。常规测试不会读取设备私钥或发出这些网络请求。
+- 首次迁移已完成匿名回读和本机解密验收。宿主界面安装、运行与客户端升级需要单独验证。
 
 ## 成本原则（贯穿全部阶段）
 

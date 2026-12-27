@@ -2,15 +2,15 @@
 /**
  * Bench-side entry point for the plugin-market verification runner.
  *
- * Plugin source and tests live in kindred-plugin-market. The market runner
+ * Plugin source and tests live in BenchLocal/sources. The market runner
  * copies host/plugin sources into a one-shot sandbox under the host's
  * node_modules and uses the pinned host Vitest installation. Loading a plugin
  * vitest.config.ts directly from the external checkout breaks module
  * resolution and bypasses that isolation boundary.
  *
  * Usage:
- *   pnpm run test:extensions -- --market ../kindred-plugin-market/plugin-market/extensions
- *   pnpm run test:extensions -- --market ../kindred-plugin-market/plugin-market/extensions --id quick-launch
+ *   pnpm run test:extensions -- --market ../BenchLocal/sources/plugin-market/extensions
+ *   pnpm run test:extensions -- --market ../BenchLocal/sources/plugin-market/extensions --id quick-launch
  */
 
 import { existsSync } from "node:fs"

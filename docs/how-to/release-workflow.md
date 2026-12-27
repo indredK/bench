@@ -31,6 +31,10 @@ cd src-tauri && cargo fmt --all -- --check && cargo clippy -- -D warnings && car
 - `cargo deny` 设 `yanked = "deny"`：依赖被撤回（yanked）时 main 会红。修法：`cd src-tauri && cargo update -p <crate>`，提交 `Cargo.lock`。
 - `deny.toml` 里已不再命中的 advisory ignore 会产生 `advisory-not-detected` 警告，可择机清理，但不是失败原因。
 
+## 插件中心发行
+
+宿主 tag 仅发布应用。插件与运行环境使用[本地发行工具](https://github.com/kindred-plugin-market/bench-registry-encrypted/blob/main/README.md)，单独发布签名目录。旧版明文目录和捆绑命令已停用。每次确认远端文件的大小和 SHA-256，再切换入口并通过宿主匿名读回。验收边界见[插件中心路线图](../modules/extension-center/roadmap.md)。
+
 ## 5. 发版
 
 1. 合并到 `main` 后，`release-please` 自动维护 **`chore(main): release X.Y.Z`** PR（含 `CHANGELOG.md` 与版本号）。

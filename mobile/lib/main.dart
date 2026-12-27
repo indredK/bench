@@ -28,7 +28,7 @@ class Market extends StatefulWidget {
 class _MarketState extends State<Market> {
   late final store = widget.catalog ?? Catalog();
   List<Plugin> entries = [];
-  bool zh = true, refreshing = false, offline = false;
+  bool zh = true, refreshing = false, loadFailed = false;
   @override
   void initState() {
     super.initState();
@@ -41,15 +41,12 @@ class _MarketState extends State<Market> {
     try {
       final initial = await store.local();
       if (!mounted) return;
-      setState(() => entries = initial);
-      final remote = await store.refresh();
-      if (mounted)
-        setState(() {
-          entries = remote;
-          offline = false;
-        });
+      setState(() {
+        entries = initial;
+        loadFailed = false;
+      });
     } catch (_) {
-      if (mounted) setState(() => offline = true);
+      if (mounted) setState(() => loadFailed = true);
     } finally {
       if (mounted) setState(() => refreshing = false);
     }
@@ -75,8 +72,8 @@ class _MarketState extends State<Market> {
                         style: Theme.of(context).textTheme.headlineMedium),
                     const SizedBox(height: 12),
                     if (refreshing) const LinearProgressIndicator(),
-                    Text(offline
-                        ? (zh ? '正在使用本地目录' : 'Using local catalog')
+                    Text(loadFailed
+                        ? (zh ? '本地目录加载失败' : 'Local catalog unavailable')
                         : (zh ? '本机可用' : 'Available on device')),
                     const SizedBox(height: 12),
                     if (entries.isEmpty && !refreshing)

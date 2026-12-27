@@ -2,7 +2,7 @@ import { FloatingNotice } from "@/components/common/FloatingNotice"
 /**
  * Native Apps Section / 自用原生应用: 只做渲染.
  *
- * 私有仓库 indredK/bench-native-apps 的 macOS CI Artifact，由宿主校验后安装；
+ * 本机加密应用包，由宿主校验后安装；
  * 不依赖付费开发者账号（ad-hoc 签名），因此不属于插件体系，也不进插件市场。
  */
 import { useState } from "react"

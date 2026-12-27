@@ -3,7 +3,7 @@ import { FloatingNotice } from "@/components/common/FloatingNotice"
  * Command Market Panel / 命令市场: 只做渲染.
  *
  * 一行 = 一条市场命令：名称/说明 | 类型 | 版本（已装 → 最新）| 状态 | 安装 · 更新 · 卸载。
- * 命令脚本由独立仓库 command-market 发布，更新命令不需要升级 Bench 客户端。
+ * 命令脚本由本地发行工具加密发布，更新命令不需要升级 Bench 客户端。
  */
 import { useTranslation } from "react-i18next"
 import { AlertTriangle, ArrowRight, Loader2, RefreshCw, Store } from "lucide-react"

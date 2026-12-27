@@ -146,7 +146,15 @@ export function EncryptedAndTasksPanel({
             </Button>
           </div>
         ) : (
-          <p className="text-muted-foreground text-xs">{t("extensionCenter.loading")}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={ctrl.deviceLoading}
+            onClick={() => void ctrl.refreshDevice()}
+          >
+            {t("extensionCenter.encrypted.loadDevice")}
+          </Button>
         )}
       </section>
 

@@ -38,7 +38,7 @@ const REGISTRY_DIR_ENV: &str = "BENCH_COMMAND_MARKET_DIR";
 
 /// 官方命令市场索引（kindred-plugin-market org；env 未设置时作为默认源 —— P5 零配置）。
 pub const OFFICIAL_COMMAND_MARKET_URL: &str =
-    "https://raw.githubusercontent.com/kindred-plugin-market/command-market/main/registry.json";
+    "https://raw.githubusercontent.com/kindred-plugin-market/bench-registry-encrypted/main/documents/registry.json";
 
 /// 远程 registry 条目。
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -225,11 +225,17 @@ fn validate_registry(doc: &MarketRegistry) -> AppResult<()> {
 }
 
 /// 拉取 registry（bytes）。
-async fn fetch_registry_bytes(app: &tauri::AppHandle, source: &MarketSource) -> AppResult<Vec<u8>> {
+async fn fetch_registry_bytes(
+    _app: &tauri::AppHandle,
+    source: &MarketSource,
+) -> AppResult<Vec<u8>> {
     match source {
         MarketSource::Dir(dir) => {
             let path = dir.join("registry.json");
             std::fs::read(&path).map_err(|e| AppError::io(format!("read {}: {e}", path.display())))
+        }
+        MarketSource::Url(url) if url == OFFICIAL_COMMAND_MARKET_URL => {
+            crate::extension_host::center::document("registry.json").await
         }
         MarketSource::Url(url) => {
             let client = reqwest::Client::builder()
@@ -239,13 +245,6 @@ async fn fetch_registry_bytes(app: &tauri::AppHandle, source: &MarketSource) -> 
             let response = client.get(url).send().await.map_err(|e| {
                 AppError::internal(format!("fetch {url}: {}", describe_http_error(&e)))
             })?;
-            let response = crate::extension_host::market::retry_command_file(
-                app,
-                url,
-                response,
-                std::time::Duration::from_secs(30),
-            )
-            .await?;
             if !response.status().is_success() {
                 return Err(AppError::internal(format!(
                     "fetch {url}: HTTP {}",
@@ -262,7 +261,7 @@ async fn fetch_registry_bytes(app: &tauri::AppHandle, source: &MarketSource) -> 
 
 /// 拉取命令文件（bytes）。
 async fn fetch_command_bytes(
-    app: &tauri::AppHandle,
+    _app: &tauri::AppHandle,
     source: &MarketSource,
     file: &str,
 ) -> AppResult<Vec<u8>> {
@@ -270,6 +269,9 @@ async fn fetch_command_bytes(
         MarketSource::Dir(dir) => {
             let path = dir.join(file);
             std::fs::read(&path).map_err(|e| AppError::io(format!("read {}: {e}", path.display())))
+        }
+        MarketSource::Url(url) if url == OFFICIAL_COMMAND_MARKET_URL => {
+            crate::extension_host::center::document(file).await
         }
         MarketSource::Url(url) => {
             // 命令文件 URL = registry URL 同目录 + file 相对路径。
@@ -286,13 +288,6 @@ async fn fetch_command_bytes(
             let response = client.get(&file_url).send().await.map_err(|e| {
                 AppError::internal(format!("fetch {file_url}: {}", describe_http_error(&e)))
             })?;
-            let response = crate::extension_host::market::retry_command_file(
-                app,
-                &file_url,
-                response,
-                std::time::Duration::from_secs(60),
-            )
-            .await?;
             if !response.status().is_success() {
                 return Err(AppError::internal(format!(
                     "fetch {file_url}: HTTP {}",

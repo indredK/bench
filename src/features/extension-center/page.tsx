@@ -437,17 +437,7 @@ export default function ExtensionCenterPage() {
     {
       key: "default",
       url: status?.defaultRegistry,
-      label:
-        t("extensionCenter.vault.sourceDefault") +
-        " · " +
-        (status?.defaultRegistry
-          ?.replace(/^https:\/\/raw\.githubusercontent\.com\/[^/]+\//, "")
-          .replace(/\/main$/, "") ?? "plugin-market"),
-    },
-    {
-      key: "private",
-      url: status?.privateRegistry,
-      label: t("extensionCenter.vault.sourcePrivate") + " · plugin-market-private",
+      label: t("extensionCenter.vault.sourceDefault"),
     },
     ...saved.map((url) => ({
       key: url,

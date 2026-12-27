@@ -110,6 +110,12 @@ describe("EncryptedAndTasksPanel", () => {
 
     render(<EncryptedAndTasksPanel onInstalled={onInstalled} />)
 
+    expect(getV2DeviceStatus).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "extensionCenter.encrypted.loadDevice" }))
+    fireEvent.change(screen.getByPlaceholderText("extensionCenter.encrypted.urlPlaceholder"), {
+      target: { value: "https://example.org/custom" },
+    })
+    await waitFor(() => expect(getV2DeviceStatus).toHaveBeenCalled())
     fireEvent.click(screen.getByRole("button", { name: "extensionCenter.encrypted.fetchBtn" }))
     expect(await screen.findByText("Secret Tool EN")).toBeTruthy()
     expect(screen.queryByText("私密工具 ZH")).toBeNull()

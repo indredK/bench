@@ -34,7 +34,7 @@ const RULES_DIR_ENV: &str = "BENCH_LOGIN_RULES_DIR";
 
 /// 官方登录规则索引（command-market 登录规则板块；env 未设置时作为默认源 —— 零配置）。
 pub const OFFICIAL_RULES_URL: &str =
-    "https://raw.githubusercontent.com/kindred-plugin-market/command-market/main/rules.json";
+    "https://raw.githubusercontent.com/kindred-plugin-market/bench-registry-encrypted/main/documents/rules.json";
 
 const CACHE_DIR_NAME: &str = "login-rules";
 /// 缓存 TTL：超过后 resolve 惰性触发后台刷新（不阻塞当前判定）。
@@ -1161,7 +1161,12 @@ async fn write_validated_to_cache<R: Runtime>(
     write_result
 }
 
-async fn fetch_bytes<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<Vec<u8>, String> {
+async fn fetch_bytes<R: Runtime>(_app: &AppHandle<R>, url: &str) -> Result<Vec<u8>, String> {
+    if let Some(file) = url.strip_prefix(crate::extension_host::center::DOCUMENTS) {
+        return crate::extension_host::center::document(file)
+            .await
+            .map_err(|e| e.message);
+    }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(FETCH_TIMEOUT_SECS))
         .build()
@@ -1171,14 +1176,6 @@ async fn fetch_bytes<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<Vec<u8
         .send()
         .await
         .map_err(|e| format!("fetch {url}: {e}"))?;
-    let response = crate::extension_host::market::retry_command_file(
-        app,
-        url,
-        response,
-        std::time::Duration::from_secs(FETCH_TIMEOUT_SECS),
-    )
-    .await
-    .map_err(|e| e.message)?;
     if !response.status().is_success() {
         return Err(format!("fetch {url}: HTTP {}", response.status()));
     }
