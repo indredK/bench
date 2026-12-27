@@ -86,7 +86,7 @@ pub fn setup_menu(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>
         // compiles out of release builds (#066).
         #[cfg(debug_assertions)]
         if id == "toggle_devtools" {
-            if let Some(w) = handle.get_webview_window("main") {
+            if let Some(w) = handle.get_webview("main") {
                 if w.is_devtools_open() {
                     w.close_devtools();
                 } else {

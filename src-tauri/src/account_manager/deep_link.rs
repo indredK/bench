@@ -5,7 +5,7 @@ use super::state::{AccountManagerState, AuthProxyInboxStatus};
 pub const AUTH_PROXY_PENDING_EVENT: &str = "account-manager:auth-proxy-pending";
 
 fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_window("main") else {
         return;
     };
     let _ = window.unminimize();

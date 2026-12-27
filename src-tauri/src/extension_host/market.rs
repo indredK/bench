@@ -25,7 +25,7 @@ use http::Uri;
 use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use serde::Serialize;
 use sha2::Digest;
-use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+use tauri::{AppHandle, Manager, Runtime};
 use url::Url;
 
 use crate::app_manager::types::OperationResult;
@@ -260,47 +260,154 @@ fn parse_github_release_download_url(url: &str) -> Option<(String, String, Strin
     None
 }
 
+const ANONYMOUS_FETCH_MAX_ATTEMPTS: usize = 3;
+const ANONYMOUS_RETRY_MIN_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+const ANONYMOUS_RETRY_MAX_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+
+enum AnonymousFetchAttemptError {
+    Retryable {
+        error: AppError,
+        retry_after: Option<String>,
+    },
+    Fatal(AppError),
+}
+
+fn is_retryable_anonymous_status(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 429 | 502 | 503 | 504)
+}
+
+fn anonymous_retry_delay(
+    attempt_index: usize,
+    retry_after_header: Option<&str>,
+) -> std::time::Duration {
+    if let Some(secs) = retry_after_header
+        .map(str::trim)
+        .and_then(|raw| raw.parse::<u64>().ok())
+    {
+        return std::time::Duration::from_secs(secs)
+            .clamp(ANONYMOUS_RETRY_MIN_DELAY, ANONYMOUS_RETRY_MAX_DELAY);
+    }
+    let backoff_ms = match attempt_index {
+        0 => 300,
+        _ => 900,
+    };
+    std::time::Duration::from_millis(backoff_ms)
+}
+
+async fn run_with_anonymous_retry<T, F, Fut>(
+    timeout: std::time::Duration,
+    max_attempts: usize,
+    mut attempt_fn: F,
+) -> AppResult<T>
+where
+    F: FnMut(std::time::Duration) -> Fut,
+    Fut: std::future::Future<Output = Result<T, AnonymousFetchAttemptError>>,
+{
+    let overall_deadline = tokio::time::Instant::now() + timeout;
+    let total_attempts = max_attempts.max(1);
+
+    for attempt in 0..total_attempts {
+        let remaining = remaining_market_timeout(overall_deadline)?;
+        match attempt_fn(remaining).await {
+            Ok(value) => return Ok(value),
+            Err(AnonymousFetchAttemptError::Fatal(error)) => return Err(error),
+            Err(AnonymousFetchAttemptError::Retryable { error, retry_after }) => {
+                if attempt + 1 >= total_attempts {
+                    return Err(error);
+                }
+                let Some(left) =
+                    overall_deadline.checked_duration_since(tokio::time::Instant::now())
+                else {
+                    return Err(error);
+                };
+                let delay = anonymous_retry_delay(attempt, retry_after.as_deref());
+                if left <= delay {
+                    return Err(error);
+                }
+                tokio::time::sleep(delay).await;
+            }
+        }
+    }
+
+    Err(AppError::new(
+        "V2_NETWORK_ERROR",
+        "Encrypted resource fetch failed after retries.",
+    ))
+}
+
 /// Strictly anonymous, SSRF-vetted, DNS-pinned, streaming bounded fetch for encrypted v2 sources.
-/// Zero Authorization / PAT headers are ever attached, redirects are vetted per-hop, and
-/// body chunks are bounded incrementally to prevent OOM DoS.
+/// Zero Authorization / PAT headers are ever attached, redirects are vetted per-hop, transient
+/// edge/network errors retry within the caller's single timeout budget, and body chunks are
+/// bounded incrementally to prevent OOM DoS.
 pub(super) async fn fetch_anonymous_bytes(
     url: &str,
     timeout: std::time::Duration,
     max_bytes: usize,
 ) -> AppResult<Vec<u8>> {
-    let mut response = market_request(url, timeout, None, None, None, true).await?;
-    if !response.status().is_success() {
-        return Err(AppError::new(
-            "V2_HTTP_ERROR",
-            format!(
-                "Encrypted source returned HTTP {}",
-                response.status().as_u16()
-            ),
-        ));
-    }
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_bytes as u64)
-    {
-        return Err(AppError::new(
-            "V2_BLOB_TOO_LARGE",
-            "Encrypted resource exceeded maximum allowed size.",
-        ));
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| AppError::new("V2_NETWORK_ERROR", format!("Read response failed: {e}")))?
-    {
-        append_registry_chunk(&mut body, &chunk, max_bytes).map_err(|_| {
-            AppError::new(
-                "V2_BLOB_TOO_LARGE",
-                "Encrypted resource exceeded maximum allowed size.",
-            )
-        })?;
-    }
-    Ok(body)
+    run_with_anonymous_retry(
+        timeout,
+        ANONYMOUS_FETCH_MAX_ATTEMPTS,
+        |attempt_timeout| async move {
+            let mut response =
+                match market_request(url, attempt_timeout, None, None, None, true).await {
+                    Ok(response) => response,
+                    Err(error) if error.code == "MARKET_INDEX_HTTP" => {
+                        return Err(AnonymousFetchAttemptError::Retryable {
+                            error,
+                            retry_after: None,
+                        });
+                    }
+                    Err(error) => return Err(AnonymousFetchAttemptError::Fatal(error)),
+                };
+            if !response.status().is_success() {
+                let status = response.status();
+                let error = AppError::new(
+                    "V2_HTTP_ERROR",
+                    format!("Encrypted source returned HTTP {}", status.as_u16()),
+                );
+                if is_retryable_anonymous_status(status) {
+                    let retry_after = response
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|value| value.to_str().ok())
+                        .map(str::to_string);
+                    return Err(AnonymousFetchAttemptError::Retryable { error, retry_after });
+                }
+                return Err(AnonymousFetchAttemptError::Fatal(error));
+            }
+            if response
+                .content_length()
+                .is_some_and(|length| length > max_bytes as u64)
+            {
+                return Err(AnonymousFetchAttemptError::Fatal(AppError::new(
+                    "V2_BLOB_TOO_LARGE",
+                    "Encrypted resource exceeded maximum allowed size.",
+                )));
+            }
+            let mut body = Vec::new();
+            while let Some(chunk) =
+                response
+                    .chunk()
+                    .await
+                    .map_err(|e| AnonymousFetchAttemptError::Retryable {
+                        error: AppError::new(
+                            "V2_NETWORK_ERROR",
+                            format!("Read response failed: {e}"),
+                        ),
+                        retry_after: None,
+                    })?
+            {
+                append_registry_chunk(&mut body, &chunk, max_bytes).map_err(|_| {
+                    AnonymousFetchAttemptError::Fatal(AppError::new(
+                        "V2_BLOB_TOO_LARGE",
+                        "Encrypted resource exceeded maximum allowed size.",
+                    ))
+                })?;
+            }
+            Ok(body)
+        },
+    )
+    .await
 }
 
 /// GET a market URL only after vetting its URL and route. Direct requests pin their checked DNS
@@ -1080,9 +1187,9 @@ async fn build_listing(app: AppHandle, expected: &MarketSource) -> AppResult<Mar
 /// extension registry cannot be reached.
 #[tauri::command]
 pub async fn native_app_market_list(
-    window: WebviewWindow,
+    webview: tauri::Webview,
 ) -> AppResult<Vec<crate::app_manager::native_apps::NativeAppMarketItem>> {
-    ensure_native_market_host_window(&window)?;
+    ensure_native_market_host_window(&webview)?;
     tauri::async_runtime::spawn_blocking(crate::app_manager::native_apps::market_list)
         .await
         .map_err(|error| AppError::internal(format!("native_app_market_list task: {error}")))
@@ -1093,9 +1200,9 @@ pub async fn native_app_market_list(
 #[tauri::command]
 pub async fn native_app_check_versions(
     app: AppHandle,
-    window: WebviewWindow,
+    webview: tauri::Webview,
 ) -> AppResult<Vec<crate::app_manager::native_apps::NativeAppMarketItem>> {
-    ensure_native_market_host_window(&window)?;
+    ensure_native_market_host_window(&webview)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<crate::app_manager::state::AppManagerState>();
         let _guard = state
@@ -1121,8 +1228,8 @@ async fn run_native_app_operation(
     .map_err(|error| AppError::internal(format!("{operation_name} task: {error}")))
 }
 
-fn ensure_native_market_host_window(window: &WebviewWindow) -> AppResult<()> {
-    if window.label() != "main" {
+fn ensure_native_market_host_window(webview: &tauri::Webview) -> AppResult<()> {
+    if webview.label() != "main" || webview.window().label() != "main" {
         return Err(AppError::forbidden_path(
             "原生应用市场命令仅允许 Bench 主窗口调用。",
         ));
@@ -1135,9 +1242,9 @@ fn ensure_native_market_host_window(window: &WebviewWindow) -> AppResult<()> {
 pub async fn native_app_install(
     app_id: String,
     app: AppHandle,
-    window: WebviewWindow,
+    webview: tauri::Webview,
 ) -> AppResult<OperationResult> {
-    ensure_native_market_host_window(&window)?;
+    ensure_native_market_host_window(&webview)?;
     run_native_app_operation(
         app_id,
         app,
@@ -1152,9 +1259,9 @@ pub async fn native_app_install(
 pub async fn native_app_uninstall(
     app_id: String,
     app: AppHandle,
-    window: WebviewWindow,
+    webview: tauri::Webview,
 ) -> AppResult<OperationResult> {
-    ensure_native_market_host_window(&window)?;
+    ensure_native_market_host_window(&webview)?;
     run_native_app_operation(
         app_id,
         app,
@@ -1169,9 +1276,9 @@ pub async fn native_app_uninstall(
 pub async fn native_app_open(
     app_id: String,
     app: AppHandle,
-    window: WebviewWindow,
+    webview: tauri::Webview,
 ) -> AppResult<OperationResult> {
-    ensure_native_market_host_window(&window)?;
+    ensure_native_market_host_window(&webview)?;
     run_native_app_operation(
         app_id,
         app,
@@ -2429,5 +2536,158 @@ mod github_access_tests {
         assert!(is_org_api(&Url::parse("https://api.github.com/repos/kindred-plugin-market/command-market/contents/rules.json").unwrap()));
         assert!(!needs_access(reqwest::StatusCode::OK));
         assert!(needs_access(reqwest::StatusCode::NOT_FOUND));
+    }
+}
+
+#[cfg(test)]
+mod anonymous_retry_tests {
+    use super::*;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    #[test]
+    fn retryable_status_codes_are_limited_to_transient_edge_errors() {
+        for status in [
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            reqwest::StatusCode::BAD_GATEWAY,
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            reqwest::StatusCode::GATEWAY_TIMEOUT,
+        ] {
+            assert!(is_retryable_anonymous_status(status));
+        }
+        for status in [
+            reqwest::StatusCode::OK,
+            reqwest::StatusCode::BAD_REQUEST,
+            reqwest::StatusCode::UNAUTHORIZED,
+            reqwest::StatusCode::FORBIDDEN,
+            reqwest::StatusCode::NOT_FOUND,
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+        ] {
+            assert!(!is_retryable_anonymous_status(status));
+        }
+    }
+
+    #[test]
+    fn retry_delay_clamps_retry_after_and_backs_off() {
+        assert_eq!(
+            anonymous_retry_delay(0, None),
+            std::time::Duration::from_millis(300)
+        );
+        assert_eq!(
+            anonymous_retry_delay(1, None),
+            std::time::Duration::from_millis(900)
+        );
+        assert_eq!(
+            anonymous_retry_delay(0, Some("0")),
+            ANONYMOUS_RETRY_MIN_DELAY
+        );
+        assert_eq!(
+            anonymous_retry_delay(0, Some("2")),
+            std::time::Duration::from_secs(2)
+        );
+        assert_eq!(
+            anonymous_retry_delay(0, Some("120")),
+            ANONYMOUS_RETRY_MAX_DELAY
+        );
+        assert_eq!(
+            anonymous_retry_delay(0, Some("not-a-number")),
+            std::time::Duration::from_millis(300)
+        );
+    }
+
+    #[tokio::test]
+    async fn retries_transient_503_until_success() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_ref = attempts.clone();
+        let data =
+            run_with_anonymous_retry(std::time::Duration::from_secs(5), 3, move |_timeout| {
+                let n = attempts_ref.fetch_add(1, Ordering::SeqCst) + 1;
+                async move {
+                    if n < 3 {
+                        Err(AnonymousFetchAttemptError::Retryable {
+                            error: AppError::new(
+                                "V2_HTTP_ERROR",
+                                "Encrypted source returned HTTP 503",
+                            ),
+                            retry_after: Some("0".to_string()),
+                        })
+                    } else {
+                        Ok(b"ciphertext".to_vec())
+                    }
+                }
+            })
+            .await
+            .expect("should recover on third attempt");
+        assert_eq!(data, b"ciphertext");
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn does_not_retry_fatal_errors() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_ref = attempts.clone();
+        let err = run_with_anonymous_retry::<Vec<u8>, _, _>(
+            std::time::Duration::from_secs(5),
+            3,
+            move |_timeout| {
+                attempts_ref.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Err(AnonymousFetchAttemptError::Fatal(AppError::new(
+                        "V2_HTTP_ERROR",
+                        "Encrypted source returned HTTP 404",
+                    )))
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "V2_HTTP_ERROR");
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn stops_after_max_attempts_or_exhausted_budget() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_ref = attempts.clone();
+        let err = run_with_anonymous_retry::<Vec<u8>, _, _>(
+            std::time::Duration::from_secs(5),
+            3,
+            move |_timeout| {
+                attempts_ref.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Err(AnonymousFetchAttemptError::Retryable {
+                        error: AppError::new("V2_HTTP_ERROR", "Encrypted source returned HTTP 503"),
+                        retry_after: Some("0".to_string()),
+                    })
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, "V2_HTTP_ERROR");
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+        // Remaining budget shorter than retry delay returns the upstream error without sleeping.
+        let budget_attempts = Arc::new(AtomicUsize::new(0));
+        let budget_ref = budget_attempts.clone();
+        let budget_err = run_with_anonymous_retry::<Vec<u8>, _, _>(
+            std::time::Duration::from_millis(50),
+            3,
+            move |_timeout| {
+                budget_ref.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Err(AnonymousFetchAttemptError::Retryable {
+                        error: AppError::new("V2_HTTP_ERROR", "Encrypted source returned HTTP 503"),
+                        retry_after: Some("1".to_string()),
+                    })
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(budget_err.code, "V2_HTTP_ERROR");
+        assert_eq!(budget_attempts.load(Ordering::SeqCst), 1);
     }
 }
