@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.55.1](https://github.com/indredK/bench/compare/v1.55.0...v1.55.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **host:** support multi-webview main window and retry transient v2 fetches ([95c6e16](https://github.com/indredK/bench/commit/95c6e160451b07863f2dc7f926faafa2674ea99a))
+* **host:** support multi-webview main window and retry transient v2 fetches ([76343b4](https://github.com/indredK/bench/commit/76343b436dc89f3b1ff77564b257a436438f7604))
+
 ## [1.55.0](https://github.com/indredK/bench/compare/v1.54.0...v1.55.0) (2026-12-27)
 
 
