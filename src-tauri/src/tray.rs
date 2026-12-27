@@ -24,7 +24,7 @@ pub fn hide_to_tray(app: &tauri::AppHandle) {
     {
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     }
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         let _ = window.hide();
     }
 }
@@ -44,7 +44,7 @@ pub fn show_main_window(app: &tauri::AppHandle) {
     {
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     }
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();

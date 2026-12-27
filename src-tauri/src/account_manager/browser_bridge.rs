@@ -391,7 +391,7 @@ fn authorize(request: &HttpRequest) -> Result<(), String> {
 /// 把主窗口带到前台（与 `deep_link.rs::focus_main_window` 同一套语义：
 /// unminimize → show → set_focus）。
 fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_window("main") else {
         return;
     };
     let _ = window.unminimize();

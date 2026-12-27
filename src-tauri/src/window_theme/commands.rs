@@ -3,10 +3,11 @@ use crate::window_theme::types::{Appearance, WindowTheme};
 
 #[tauri::command]
 pub fn set_window_theme(
-    window: tauri::WebviewWindow,
+    webview: tauri::Webview,
     theme: WindowTheme,
     appearance: Appearance,
 ) -> AppResult<()> {
+    let window = webview.window();
     let (tx, rx) = std::sync::mpsc::channel::<AppResult<()>>();
     let win = window.clone();
     window
@@ -21,7 +22,7 @@ pub fn set_window_theme(
 
 #[cfg(target_os = "macos")]
 fn apply_theme(
-    window: &tauri::WebviewWindow,
+    window: &tauri::Window,
     theme: WindowTheme,
     appearance: Appearance,
 ) -> AppResult<()> {
@@ -51,7 +52,7 @@ fn apply_theme(
 
 #[cfg(not(target_os = "macos"))]
 fn apply_theme(
-    _window: &tauri::WebviewWindow,
+    _window: &tauri::Window,
     theme: WindowTheme,
     _appearance: Appearance,
 ) -> AppResult<()> {
