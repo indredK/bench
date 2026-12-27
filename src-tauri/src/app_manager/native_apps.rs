@@ -218,7 +218,7 @@ fn app_spec(id: &str) -> Option<&'static NativeAppSpec> {
 
 #[cfg(target_os = "macos")]
 fn extract_catalog(archive: &Path, extraction_dir: &Path) -> Result<(), String> {
-    std::fs::create_dir(extraction_dir).map_err(|_| "无法创建 本机应用包解压目录。".to_string())?;
+    std::fs::create_dir(extraction_dir).map_err(|_| "无法创建本机应用包解压目录。".to_string())?;
     extractor::extract_zip_contents_with_limit(
         archive,
         extraction_dir,
@@ -232,17 +232,17 @@ fn extract_catalog(archive: &Path, extraction_dir: &Path) -> Result<(), String> 
         .map(|app| app.bundle_name)
         .collect::<std::collections::HashSet<_>>();
     let entries = std::fs::read_dir(extraction_dir)
-        .map_err(|_| "无法读取解压后的 本机应用包。".to_string())?;
+        .map_err(|_| "无法读取解压后的本机应用包。".to_string())?;
     let mut seen = std::collections::HashSet::with_capacity(NATIVE_APPS.len());
     for entry in entries {
-        let entry = entry.map_err(|_| "无法读取解压后的 本机应用包。".to_string())?;
+        let entry = entry.map_err(|_| "无法读取解压后的本机应用包。".to_string())?;
         let name = entry
             .file_name()
             .to_str()
             .map(str::to_owned)
             .ok_or_else(|| "本机应用包含有无效文件名。".to_string())?;
         let metadata = std::fs::symlink_metadata(entry.path())
-            .map_err(|_| "无法检查解压后的 本机应用包。".to_string())?;
+            .map_err(|_| "无法检查解压后的本机应用包。".to_string())?;
         if !expected.contains(name.as_str())
             || !seen.insert(name)
             || !metadata.is_dir()

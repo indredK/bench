@@ -430,9 +430,7 @@ export default function ExtensionCenterPage() {
     ]),
   ]
   const activeSource =
-    status?.registrySource === "custom"
-      ? (status.registryUrl ?? "default")
-      : (status?.registrySource ?? "default")
+    status?.registrySource === "custom" ? (status.registryUrl ?? "default") : "default"
   const sources = [
     {
       key: "default",
@@ -634,8 +632,8 @@ export default function ExtensionCenterPage() {
                   return
                 }
                 const config =
-                  value === "private" || value === "default"
-                    ? { registrySource: value as "private" | "default" }
+                  value === "default"
+                    ? { registrySource: "default" as const }
                     : saved.includes(value)
                       ? { registrySource: "custom" as const, registryUrl: value }
                       : null

@@ -612,13 +612,14 @@ for (const language of ["zh", "en"] as const) {
 for (const language of ["zh", "en"] as const) {
   test("switch away from a stalled catalog · " + language, async ({ page }) => {
     await page.setViewportSize({ width: 960, height: 600 })
+    const custom = "https://example.org/alt"
     const status = {
       unlocked: true,
       hasCustomPin: false,
       hasToken: false,
       hasUpdateToken: false,
       registryUrl: null,
-      registryUrls: [],
+      registryUrls: [custom],
       registrySource: "default",
       marketScope: "default:1",
     }
@@ -651,8 +652,9 @@ for (const language of ["zh", "en"] as const) {
         },
         ext_private_vault_configure: {
           ...status,
-          registrySource: "private",
-          marketScope: "private:2",
+          registryUrl: custom,
+          registrySource: "custom",
+          marketScope: "custom:2",
         },
       },
     })
@@ -661,7 +663,7 @@ for (const language of ["zh", "en"] as const) {
     await expect(refresh).toBeDisabled()
     const source = page.getByRole("combobox", { name: /^(插件源|Plugin source)$/ })
     await source.click()
-    await page.getByRole("option", { name: /^(私有源|Private registry) ·/ }).click()
+    await page.getByRole("option", { name: "example.org/alt" }).click()
     await expect(page.getByRole("button", { name: /^(Available|已可用)$/ })).toBeVisible()
     await expect(refresh).toBeEnabled()
   })
@@ -682,11 +684,13 @@ for (const language of ["zh", "en"] as const) {
     const alternate = { ...item, id: "other", displayZh: "Other", displayEn: "Other" }
     const a = "00000000-0000-4000-8000-000000000001"
     const b = "00000000-0000-4000-8000-000000000002"
+    const custom = "https://example.org/alt"
     const initial = {
       marketScope: "0:" + a + ":0",
       unlocked: true,
       hasToken: false,
       registryUrl: null,
+      registryUrls: [custom],
       registrySource: "default",
       hasCustomPin: false,
     }
@@ -696,7 +700,12 @@ for (const language of ["zh", "en"] as const) {
         ext_private_vault_status: initial,
         ext_private_vault_configure: {
           __mockSequence: [
-            { ...initial, registrySource: "private", marketScope: "0:" + b + ":1" },
+            {
+              ...initial,
+              registryUrl: custom,
+              registrySource: "custom",
+              marketScope: "0:" + b + ":1",
+            },
             { ...initial, marketScope: "0:" + a + ":2" },
           ],
         },
@@ -732,13 +741,15 @@ for (const language of ["zh", "en"] as const) {
     await expect(first).toBeVisible()
     const source = page.getByRole("combobox", { name: /^(插件源|Plugin source)$/ })
     await source.click()
-    await page.getByRole("option", { name: /^(私有源|Private registry) ·/ }).click()
+    await page.getByRole("option", { name: "example.org/alt" }).click()
     await expect(recent).toHaveAttribute("aria-pressed", "false")
     await expect(rows).toHaveCount(2)
     await recent.click()
     await expect(rows).toHaveCount(0)
     await source.click()
-    await page.getByRole("option", { name: /^(默认源|Default registry) ·/ }).click()
+    await page
+      .getByRole("option", { name: /^(本机授权的加密中心|Device-authorized center)$/ })
+      .click()
     await expect(rows).toHaveCount(2)
     await recent.click()
     await expect(rows).toHaveCount(1)
