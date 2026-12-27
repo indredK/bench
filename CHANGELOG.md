@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.55.0](https://github.com/indredK/bench/compare/v1.54.0...v1.55.0) (2026-12-27)
+
+
+### Features
+
+* **extension-center:** verify device-bound updates from a single encrypted channel ([3486045](https://github.com/indredK/bench/commit/3486045b21401d3165021c4550cc745b80b4e3a5))
+* **extension-center:** verify device-bound updates from a single encrypted channel ([4c6ee5a](https://github.com/indredK/bench/commit/4c6ee5acafbe083ec89c95e5154205c13f6f1edf))
+
+
+### Bug Fixes
+
+* **extension-center:** align source-switch E2E tests and release docs ([47bde5f](https://github.com/indredK/bench/commit/47bde5f366197fd7a06a5f890e08607229bb22d7))
+
 ## [1.54.0](https://github.com/indredK/bench/compare/v1.53.0...v1.54.0) (2026-12-27)
 
 
