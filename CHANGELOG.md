@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.54.0](https://github.com/indredK/bench/compare/v1.53.0...v1.54.0) (2026-12-27)
+
+
+### Features
+
+* **extension-center:** review batch updates and verify installed plugins ([161a8d4](https://github.com/indredK/bench/commit/161a8d42a268cd07774701439e1df824d97a375f))
+* **extension-center:** review batch updates and verify installed plugins ([d81c689](https://github.com/indredK/bench/commit/d81c68958ee0ba6f869bdf34cdc71c74ecf4929d))
+
 ## [1.53.0](https://github.com/indredK/bench/compare/v1.52.0...v1.53.0) (2026-12-26)
 
 
