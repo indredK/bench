@@ -91,7 +91,7 @@ tauri-plugin-updater = "2.14.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
-window-vibrancy = "0.8"
+window-vibrancy = "0.9"
 # CoreWLAN native Wi-Fi status API. SSID reads may be privacy-gated; the app
 # only reads current interface data and never requests Location Services access.
 objc2-core-wlan = { version = "=0.3.2", default-features = false, features = ["std", "CWChannel", "CWInterface", "CWWiFiClient"] }
